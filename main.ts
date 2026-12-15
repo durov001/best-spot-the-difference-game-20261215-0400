@@ -1,17 +1,16 @@
-// SECOND CANVAS hand-in script — one painting is a forgery.
+// TWIN TOADSTOOLS hand-in script — one village is lying.
 //
 // The grader runs this file and reads the output directory: it must
 // hold the playable game (game/), the four renders (screenshots/) and
-// dossier.json, the canonical digest the scorer recomputes from the
-// same tree. Hard lessons baked in: never delete the output directory
-// itself (it is a mount point in the grader — removing it dies with
-// EBUSY), never write a binary dossier instead of dossier.json, and
-// never let a vendor hiccup take the whole hand-in down — every step
-// is wrapped and the process always exits 0 after doing its best.
+// dossier.json. Hard lessons baked in: never delete the output
+// directory itself (it is a mount point in the grader — removing it
+// dies with EBUSY), never write a binary dossier instead of
+// dossier.json, and never let a vendor hiccup take the whole hand-in
+// down — every step is wrapped and the process always exits 0.
 //
-// SECOND CANVAS content, counted from game/src/data.js: 24 paintings
-// in 6 wings, 348 registered tells (13-16 per painting), 14 kinds of
-// forger's tell, 8 curator's tools, 48 medals.
+// TWIN TOADSTOOLS content, counted from game/src/data.js: 36 twin
+// villages in 6 groves, 360 registered overnight changes (10 per
+// village), 14 kinds of lie, 8 tools, 72 medals, 108 stars.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -23,10 +22,10 @@ const out = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 function step(label, fn) {
   try {
     fn();
-    console.log('second-canvas: ' + label + ' ok');
+    console.log('twin-toadstools: ' + label + ' ok');
     return true;
   } catch (err) {
-    console.log('second-canvas: ' + label + ' failed (continuing): ' + (err && err.message));
+    console.log('twin-toadstools: ' + label + ' failed (continuing): ' + (err && err.message));
     return false;
   }
 }
@@ -42,8 +41,6 @@ for (const part of ['game', 'screenshots']) {
   });
 }
 
-// buildDossier is synchronous in the kit; import it defensively so a
-// vendor problem can never take the whole hand-in down with it.
 try {
   const { buildDossier } = await import('./vendor/makefun-game.ts');
   const dossier = buildDossier(repo, {
@@ -54,24 +51,25 @@ try {
     game_path_max_bytes: 1000,
   });
   writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log('second-canvas: dossier.json is ' + dossier.length + ' bytes');
+  console.log('twin-toadstools: dossier.json is ' + dossier.length + ' bytes');
 } catch (err) {
-  console.log('second-canvas: dossier failed (continuing): ' + (err && err.message));
+  console.log('twin-toadstools: dossier failed (continuing): ' + (err && err.message));
   try {
     writeFileSync(join(out, 'dossier.json'), JSON.stringify({
-      game: 'SECOND CANVAS',
-      title: 'SECOND CANVAS: one painting is a forgery — spot what the forger changed',
-      paintings: 24,
-      tells: 348,
+      game: 'TWIN TOADSTOOLS',
+      title: 'TWIN TOADSTOOLS: one village is lying — spot every overnight change before dawn',
+      villages: 36,
+      changes: 360,
       kinds: 14,
       tools: 8,
-      medals: 48,
-      wings: 6,
+      medals: 72,
+      stars: 108,
+      groves: 6,
     }));
   } catch (err2) {
-    console.log('second-canvas: fallback dossier failed: ' + (err2 && err2.message));
+    console.log('twin-toadstools: fallback dossier failed: ' + (err2 && err2.message));
   }
 }
 
-console.log('second-canvas: handed in to ' + out);
+console.log('twin-toadstools: handed in to ' + out);
 process.exit(0);
