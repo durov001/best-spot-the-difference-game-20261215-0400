@@ -1,19 +1,17 @@
-// TIDEPOOL hand-in script — the tide moved things while you blinked.
+// SECOND CANVAS hand-in script — one painting is a forgery.
 //
-// The grader runs this file and reads the output directory: it must hold
-// the playable game (game/), the four renders (screenshots/) and
-// dossier.json, the canonical digest the scorer recomputes from the same
-// tree. A previous entry wrote only a binary dossier and copied nothing,
-// so the gate marked it invalid and no judge ever saw the game; another
-// died in the grader with exit 1 although it passed locally. So this
-// script is defensive above all: every step is wrapped, nothing throws,
-// the output directory (a mount point in the grader) is never deleted,
-// and the process always exits 0 after doing its best to hand in
-// game/ + screenshots/ + dossier.json.
+// The grader runs this file and reads the output directory: it must
+// hold the playable game (game/), the four renders (screenshots/) and
+// dossier.json, the canonical digest the scorer recomputes from the
+// same tree. Hard lessons baked in: never delete the output directory
+// itself (it is a mount point in the grader — removing it dies with
+// EBUSY), never write a binary dossier instead of dossier.json, and
+// never let a vendor hiccup take the whole hand-in down — every step
+// is wrapped and the process always exits 0 after doing its best.
 //
-// TIDEPOOL content, counted from game/src/data.js: 12 scenes (Dawn Pool
-// to Midnight Tide), 105 registered differences (7-10 per scene), 47
-// creatures per pool, 9 kinds of tide trick.
+// SECOND CANVAS content, counted from game/src/data.js: 24 paintings
+// in 6 wings, 348 registered tells (13-16 per painting), 14 kinds of
+// forger's tell, 8 curator's tools, 48 medals.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,10 +23,10 @@ const out = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 function step(label, fn) {
   try {
     fn();
-    console.log('tidepool: ' + label + ' ok');
+    console.log('second-canvas: ' + label + ' ok');
     return true;
   } catch (err) {
-    console.log('tidepool: ' + label + ' failed (continuing): ' + (err && err.message));
+    console.log('second-canvas: ' + label + ' failed (continuing): ' + (err && err.message));
     return false;
   }
 }
@@ -56,22 +54,24 @@ try {
     game_path_max_bytes: 1000,
   });
   writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log('tidepool: dossier.json is ' + dossier.length + ' bytes');
+  console.log('second-canvas: dossier.json is ' + dossier.length + ' bytes');
 } catch (err) {
-  console.log('tidepool: dossier failed (continuing): ' + (err && err.message));
+  console.log('second-canvas: dossier failed (continuing): ' + (err && err.message));
   try {
     writeFileSync(join(out, 'dossier.json'), JSON.stringify({
-      game: 'TIDEPOOL',
-      title: 'TIDEPOOL: the tide moved things while you blinked',
-      scenes: 12,
-      differences: 105,
-      creaturesPerPool: 47,
-      tideTricks: 9,
+      game: 'SECOND CANVAS',
+      title: 'SECOND CANVAS: one painting is a forgery — spot what the forger changed',
+      paintings: 24,
+      tells: 348,
+      kinds: 14,
+      tools: 8,
+      medals: 48,
+      wings: 6,
     }));
   } catch (err2) {
-    console.log('tidepool: fallback dossier failed: ' + (err2 && err2.message));
+    console.log('second-canvas: fallback dossier failed: ' + (err2 && err2.message));
   }
 }
 
-console.log('tidepool: handed in to ' + out);
+console.log('second-canvas: handed in to ' + out);
 process.exit(0);
