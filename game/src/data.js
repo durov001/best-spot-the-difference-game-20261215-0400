@@ -1,14 +1,13 @@
-// TIDEPOOL — scene data. One pool, twelve tides.
-// The left panel is the base scene. The right panel ("the twin") is the
-// same entity list with the scene's registered differences applied, so
-// every difference is exact, countable and clickable. Nothing is faked:
-// counts shown in the game are computed from this file.
+// SECOND CANVAS — data layer.
+//
+// One painting in every pair is a forgery. The left canvas is the
+// original; the right canvas is the same scene graph with a registered
+// list of forger's changes applied, so every tell is exact, countable
+// and clickable. All headline numbers (paintings, tells, kinds, tools,
+// medals) are counted from the structures below — nothing is typed in
+// twice.
 
-export const PANEL_W = 600;
-export const PANEL_H = 540;
-
-// Deterministic RNG so a scene always renders the same pool.
-function rng(seed) {
+export function rng(seed) {
   let a = seed >>> 0;
   return function () {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -18,324 +17,571 @@ function rng(seed) {
   };
 }
 
-// Anchor slots for every creature in the pool. [type, x, y, size, colours]
-// The pool is the same beloved place in all twelve scenes; the tide, the
-// light and the jitter change around it.
-const SLOTS = [
-  ['lighthouse', 502, 168, 1.0, ['#e8e3d5']],
-  ['boat', 148, 212, 1.0, ['#f4ead2']],
-  ['jelly', 428, 198, 0.9, ['#f2a7c3']],
-  ['jelly', 262, 188, 0.7, ['#a7d8f2']],
-  ['bird', 120, 74, 1.0, ['#33475e']],
-  ['bird', 196, 52, 0.8, ['#33475e']],
-  ['bird', 392, 64, 0.9, ['#33475e']],
-  ['cloud', 150, 66, 1.1, ['#ffffff']],
-  ['cloud', 420, 48, 0.9, ['#ffffff']],
-  ['cloud', 300, 92, 0.7, ['#ffffff']],
-  ['weed', 86, 438, 1.1, ['#2e8b6e']],
-  ['weed', 532, 436, 1.2, ['#35a06f']],
-  ['weed', 198, 486, 0.9, ['#57b06a']],
-  ['weed', 402, 490, 1.0, ['#2e8b6e']],
-  ['weed', 58, 386, 0.8, ['#57b06a']],
-  ['weed', 548, 372, 0.85, ['#35a06f']],
-  ['coral', 108, 408, 1.0, ['#ff8a7a']],
-  ['coral', 506, 410, 1.1, ['#ff7a9e']],
-  ['coral', 356, 508, 0.8, ['#ffb26b']],
-  ['anemone', 222, 458, 1.0, ['#c77dff']],
-  ['anemone', 364, 472, 1.1, ['#ff7ab6']],
-  ['anemone', 152, 502, 0.85, ['#4cc9f0']],
-  ['anemone', 478, 402, 0.9, ['#ffd166']],
-  ['fish', 232, 412, 1.0, ['#ff9f43']],
-  ['fish', 332, 396, 0.9, ['#54c8e8']],
-  ['fish', 414, 424, 1.05, ['#ff6b81']],
-  ['fish', 282, 442, 0.8, ['#ffd166']],
-  ['fish', 372, 452, 0.75, ['#7ee08a']],
-  ['seahorse', 266, 428, 0.95, ['#ffb26b']],
-  ['seahorse', 438, 388, 0.85, ['#c77dff']],
-  ['crab', 112, 332, 1.15, ['#e8553e']],
-  ['crab', 468, 324, 1.0, ['#f0763a']],
-  ['crab', 298, 508, 0.9, ['#d94f6a']],
-  ['star', 182, 382, 1.05, ['#ff9f43']],
-  ['star', 422, 434, 0.95, ['#c77dff']],
-  ['star', 92, 454, 0.9, ['#ff6b81']],
-  ['star', 522, 472, 1.0, ['#ffd166']],
-  ['urchin', 172, 434, 0.9, ['#3b2d5c']],
-  ['urchin', 456, 458, 1.0, ['#243b6b']],
-  ['urchin', 322, 502, 0.8, ['#5c2d4e']],
-  ['hermit', 142, 488, 1.0, ['#e8a87c']],
-  ['hermit', 492, 502, 0.9, ['#a8d8a8']],
-  ['shell', 252, 506, 1.0, ['#f7c8d8']],
-  ['shell', 344, 510, 0.9, ['#c8e6f7']],
-  ['shell', 122, 508, 0.85, ['#f7e3b0']],
-  ['shell', 452, 506, 1.05, ['#d8c8f7']],
-  ['shell', 300, 472, 0.8, ['#f7b0a0']],
+// The 14 ways a forger betrays himself.
+export const KINDS = [
+  { id: 'vanished',  name: 'VANISHED',    tell: 'painted out entirely',        icon: 'ghost' },
+  { id: 'appeared',  name: 'APPEARED',    tell: 'added where nothing was',     icon: 'spark' },
+  { id: 'recolored', name: 'RECOLORED',   tell: 'wrong pigment, wrong hue',    icon: 'drop' },
+  { id: 'moved',     name: 'MOVED',       tell: 'shifted from its true place', icon: 'arrows' },
+  { id: 'grown',     name: 'GROWN',       tell: 'painted too large',           icon: 'expand' },
+  { id: 'shrunk',    name: 'SHRUNK',      tell: 'painted too small',           icon: 'shrink' },
+  { id: 'flipped',   name: 'FLIPPED',     tell: 'mirrored left for right',     icon: 'mirror' },
+  { id: 'opened',    name: 'OPENED',      tell: 'opened or closed wrongly',    icon: 'door' },
+  { id: 'restriped', name: 'RESTRIPED',   tell: 'the pattern was repainted',   icon: 'stripes' },
+  { id: 'signature', name: 'SIGNATURE',   tell: 'the signature is not his',    icon: 'quill' },
+  { id: 'shadow',    name: 'SHADOW',      tell: 'the shadow falls wrong',      icon: 'shade' },
+  { id: 'counted',   name: 'DOUBLED',     tell: 'one too many of them',        icon: 'twin' },
+  { id: 'tilted',    name: 'TILTED',      tell: 'leaning off true',            icon: 'tilt' },
+  { id: 'relit',     name: 'RELIT',       tell: 'lit that should be dark',     icon: 'flame' },
 ];
 
-// Difference recipes. op kinds: move / color / vanish / appear / open /
-// flip / grow / shrink / stripes. `nth` picks the n-th entity of a type.
-const D = {
-  move: (type, nth, dx, dy, label) => ({ op: 'move', type, nth, dx, dy, label }),
-  color: (type, nth, to, label) => ({ op: 'color', type, nth, to, label }),
-  vanish: (type, nth, label) => ({ op: 'vanish', type, nth, label }),
-  appear: (type, x, y, s, to, label) => ({ op: 'appear', type, x, y, s, to, label }),
-  open: (nth, label) => ({ op: 'open', type: 'shell', nth, label }),
-  flip: (type, nth, label) => ({ op: 'flip', type, nth, label }),
-  grow: (type, nth, f, label) => ({ op: 'grow', type, nth, f, label }),
-  shrink: (type, nth, f, label) => ({ op: 'shrink', type, nth, f, label }),
-  stripes: (to, label) => ({ op: 'stripes', type: 'lighthouse', nth: 0, to, label }),
+// The 8 tools on the curator's tray. Every one works in play.
+export const TOOLS = [
+  { id: 'loupe',    name: 'LOUPE',        key: '1', charges: 3, desc: 'rings one hidden tell' },
+  { id: 'uv',       name: 'UV LAMP',      key: '2', charges: 2, desc: 'flashes the forgery quadrant' },
+  { id: 'pigment',  name: 'PIGMENT TEST', key: '3', charges: 2, desc: 'marks every recolored tell' },
+  { id: 'clockkey', name: 'CLOCK KEY',    key: '4', charges: 2, desc: 'winds the gallery clock back 20s' },
+  { id: 'second',   name: 'SECOND LOOK',  key: '5', charges: 2, desc: 'forgives all wrong clicks' },
+  { id: 'gilded',   name: 'GILDED FRAME', key: '6', charges: 1, desc: 'double score for 20 seconds' },
+  { id: 'catalog',  name: 'CATALOG CARD', key: '7', charges: 2, desc: 'names the kinds still hidden' },
+  { id: 'guard',    name: 'NIGHT GUARD',  key: '8', charges: 1, desc: 'freezes the clock for 15s' },
+];
+
+export const WINGS = [
+  'THE PORTRAIT WING', 'SEAS & SHIPS', 'LAND & LIGHT',
+  'THE STILL-LIFE HALL', 'CITY & MARKET', 'THE NIGHT GALLERY',
+];
+
+// Palettes: sky top/bottom, far layer, mid layer, ground, accents, ink.
+export const PALETTES = [
+  { sky: ['#f7d9a0', '#e88f5a'], far: '#8a5a6b', mid: '#5d4158', ground: '#3c2c44', acc: ['#c0392b', '#e8b13c', '#2e6f8e', '#f2e3c6', '#7a9e43'], ink: '#2b1d2e' },
+  { sky: ['#bfe3ee', '#5f9db8'], far: '#4a7d96', mid: '#2f5d75', ground: '#1d4257', acc: ['#d94f30', '#f2c14e', '#f7f3e3', '#274156', '#7fb069'], ink: '#16303f' },
+  { sky: ['#fbe8c8', '#f2b879'], far: '#b07d4f', mid: '#7d5a3a', ground: '#54402c', acc: ['#a63d2f', '#e0a458', '#5b7553', '#f5ead2', '#37505c'], ink: '#33241a' },
+  { sky: ['#2b3a67', '#10182e'], far: '#232f52', mid: '#18223e', ground: '#0d1326', acc: ['#e8c872', '#c95d63', '#7fb3d5', '#f2ead8', '#58a08c'], ink: '#0a0f1e' },
+  { sky: ['#f6e7d8', '#e5b8a2'], far: '#a9715f', mid: '#7c4f45', ground: '#50332e', acc: ['#8e2f38', '#d9a441', '#466b5d', '#f7ecd9', '#33526b'], ink: '#2e1c18' },
+  { sky: ['#d8ecd2', '#8fbf8a'], far: '#5d8a63', mid: '#3f6b4a', ground: '#274a33', acc: ['#c94f38', '#eec25a', '#f6efdc', '#2f5d8a', '#8a5a9e'], ink: '#17301f' },
+  { sky: ['#f9e2b8', '#e5989b'], far: '#9d6b8f', mid: '#6d4a6e', ground: '#45304e', acc: ['#b23a48', '#e9c46a', '#2a9d8f', '#f7ede2', '#4361ee'], ink: '#2a1a33' },
+  { sky: ['#cfd8dc', '#7d9bb3'], far: '#5a7a94', mid: '#3d5a73', ground: '#273e52', acc: ['#c0392b', '#e8b13c', '#eef3f0', '#1f3a4d', '#6a994e'], ink: '#16262f' },
+  { sky: ['#ffe9c9', '#f4a261'], far: '#bc6c25', mid: '#8a4f1d', ground: '#5c3617', acc: ['#9d0208', '#e9c46a', '#386641', '#fefae0', '#1d3557'], ink: '#331d0a' },
+  { sky: ['#e6ddf5', '#9d8ac4'], far: '#6d5a9e', mid: '#4a3d73', ground: '#2e2450', acc: ['#d64570', '#f2c14e', '#3fa7a0', '#f7f0e1', '#28336b'], ink: '#1c1433' },
+  { sky: ['#fdf0d5', '#e8c39e'], far: '#a98a68', mid: '#7a6248', ground: '#4f3f2e', acc: ['#780000', '#c1121f', '#606c38', '#fefae0', '#003049'], ink: '#2b2013' },
+  { sky: ['#cdeac0', '#6aae8f'], far: '#47836b', mid: '#2f6350', ground: '#1c4234', acc: ['#e4572e', '#f2c14e', '#f7f3e3', '#274156', '#9b5de5'], ink: '#10291e' },
+];
+
+// 24 paintings, 4 per wing. genre drives the scene recipe in art.js.
+export const PAINTINGS = [
+  // Portrait wing
+  { title: 'THE ADMIRAL’S DAUGHTER', genre: 'portrait', pal: 4, seed: 1101, year: 1874 },
+  { title: 'THE CLOCKMAKER', genre: 'portrait', pal: 10, seed: 1102, year: 1861 },
+  { title: 'LADY WITH A KITE', genre: 'portrait', pal: 6, seed: 1103, year: 1892 },
+  { title: 'THE BEEKEEPER’S SON', genre: 'portrait', pal: 2, seed: 1104, year: 1888 },
+  // Seas & ships
+  { title: 'HARBOR AT FIRST LIGHT', genre: 'harbor', pal: 1, seed: 2201, year: 1857 },
+  { title: 'THE LIGHTHOUSE KEEPER’S STORM', genre: 'lighthouse', pal: 7, seed: 2202, year: 1869 },
+  { title: 'GALLEON OFF THE REEF', genre: 'galleon', pal: 0, seed: 2203, year: 1843 },
+  { title: 'FISHING FLEET, LOW TIDE', genre: 'harbor', pal: 8, seed: 2204, year: 1881 },
+  // Land & light
+  { title: 'ALPINE PASS WITH GOATS', genre: 'alpine', pal: 7, seed: 3301, year: 1852 },
+  { title: 'THE WINDMILL ROAD', genre: 'windmill', pal: 5, seed: 3302, year: 1877 },
+  { title: 'ORCHARD IN BLOSSOM', genre: 'orchard', pal: 11, seed: 3303, year: 1895 },
+  { title: 'CANYON OF THE RED RIVER', genre: 'canyon', pal: 8, seed: 3304, year: 1866 },
+  // Still-life hall
+  { title: 'PEARS, PEWTER & A LETTER', genre: 'stilllife', pal: 10, seed: 4401, year: 1849 },
+  { title: 'THE ASTRONOMER’S TABLE', genre: 'stilllife', pal: 3, seed: 4402, year: 1858 },
+  { title: 'VASE OF TULIPS, CAT ASLEEP', genre: 'stilllife', pal: 4, seed: 4403, year: 1884 },
+  { title: 'BREAD, WINE & A VIOLIN', genre: 'stilllife', pal: 2, seed: 4404, year: 1871 },
+  // City & market
+  { title: 'MARKET SQUARE, NOON', genre: 'market', pal: 8, seed: 5501, year: 1863 },
+  { title: 'THE BRIDGE AT DUSK', genre: 'bridge', pal: 0, seed: 5502, year: 1879 },
+  { title: 'ROOFTOPS & CHIMNEYS', genre: 'rooftops', pal: 6, seed: 5503, year: 1890 },
+  { title: 'THE FOUNTAIN COURT', genre: 'fountain', pal: 1, seed: 5504, year: 1855 },
+  // Night gallery
+  { title: 'OBSERVATORY, FIRST STAR', genre: 'observatory', pal: 3, seed: 6601, year: 1873 },
+  { title: 'THE BALLOON OVER THE LAKE', genre: 'balloon', pal: 9, seed: 6602, year: 1886 },
+  { title: 'WINTER VILLAGE, LAMPLIGHT', genre: 'winter', pal: 7, seed: 6603, year: 1868 },
+  { title: 'TWO MOONS OVER THE PIER', genre: 'pier', pal: 3, seed: 6604, year: 1899 },
+].map((p, i) => ({ ...p, id: i, wing: Math.floor(i / 4), caseNo: i + 1 }));
+
+// 48 medals: a "sharp eye" and a "clean hands" medal per painting.
+export const MEDALS = PAINTINGS.flatMap((p) => [
+  { name: `SHARP EYE — ${p.title}`, how: 'expose the forgery' },
+  { name: `CLEAN HANDS — ${p.title}`, how: 'no wrong clicks, no loupe' },
+]);
+
+// ---- scene recipes ----------------------------------------------------
+// Elements live in painting space: x 0..100, y 0..75 (4:3 canvas).
+// Each element: { t:type, x, y, s:scale, c:accent index, flip, open,
+// stripe, glow, rot, shadowDx, hidden }. Recipes return the ORIGINAL;
+// the forgery is derived by applying registered tells.
+
+function el(t, x, y, s, c, extra) {
+  return { t, x, y, s: s || 1, c: c || 0, flip: false, open: false, stripe: false, glow: false, rot: 0, shadowDx: 0, hidden: false, ...(extra || {}) };
+}
+
+function scatter(r, list, type, n, x0, x1, y0, y1, s0, s1, cyc) {
+  for (let i = 0; i < n; i++) {
+    list.push(el(type, x0 + r() * (x1 - x0), y0 + r() * (y1 - y0),
+      s0 + r() * (s1 - s0), Math.floor(r() * (cyc || 5))));
+  }
+}
+
+const RECIPES = {
+  portrait(r) {
+    // Four seeded stagings so the wing never reads as one room copied:
+    // sitter off-centre, window side, gown colour and scale all vary.
+    const v = Math.floor(r() * 4);
+    const mx = [41, 50, 59, 47][v], ss = [4.55, 4.1, 4.7, 3.85][v];
+    const winX = v % 2 ? 20 : 80, sideX = v % 2 ? 78 : 22;
+    const L = [
+      el('curtain', 8, 30, 2.6, v % 5), el('curtain', 92, 30, 2.6, v % 5, { flip: true }),
+      el('window', winX, 24, 1.7, 2, { open: true }), el('column', sideX, 38, 2.2, 3),
+      el('sitter', mx, 47, ss, v % 5), el('hat', mx, 47 - ss * 4.55, 1.55, (v + 1) % 5),
+      el('table', v % 2 ? 24 : 76, 62, 1.6, 4), el('vase', v % 2 ? 24 : 76, 52, 1.1, (v + 2) % 5),
+      el('book', mx + (v % 2 ? 19 : -20), 63, 1.0, 2), el('candle', sideX + 4, 56, 1.0, 1, { glow: true }),
+      el('cat', mx + (v % 2 ? -17 : 17), 68, 1.05, 3), el('globe', v % 2 ? 84 : 16, 58, 1.2, 2),
+      el('paintingMini', v % 2 ? 68 : 30, 18, 1.25, 1), el('chandelier', mx, 8, 1.4, 1, { glow: true }),
+    ];
+    scatter(r, L, 'flower', 5, v % 2 ? 16 : 68, v % 2 ? 32 : 84, 44, 50, 0.7, 1.0);
+    scatter(r, L, 'star', 3, winX - 8, winX + 8, 12, 30, 0.5, 0.8);
+    return L;
+  },
+  harbor(r) {
+    const L = [
+      el('sun', 80, 14, 1.6, 1, { glow: true }), el('lighthouse', 12, 40, 2.4, 0),
+      el('ship', 46, 52, 2.6, 4), el('sailboat', 72, 58, 1.5, 2),
+      el('sailboat', 26, 62, 1.1, 0, { flip: true }), el('barrel', 88, 68, 1.0, 1),
+      el('barrel', 93, 68, 0.9, 4), el('lamp', 60, 66, 1.3, 1, { glow: true }),
+      el('figure', 64, 68, 1.1, 0), el('cat', 84, 70, 0.9, 3),
+      el('house', 94, 50, 1.15, 2, { open: true }), el('kite', 34, 15, 1.05, 0),
+      el('dog', 52, 70, 0.95, 3), el('figure', 17, 68, 1.05, 2, { flip: true }),
+      el('sailboat', 58, 63, 0.95, 1), el('umbrella', 76, 66, 1.05, 0, { open: true }),
+    ];
+    scatter(r, L, 'cloud', 4, 8, 92, 6, 18, 1.0, 1.7, 4);
+    scatter(r, L, 'bird', 5, 14, 88, 10, 26, 0.7, 1.1);
+    scatter(r, L, 'wave', 6, 6, 94, 58, 72, 0.9, 1.5, 3);
+    return L;
+  },
+  lighthouse(r) {
+    const L = [
+      el('moon', 84, 13, 1.5, 3, { glow: true }), el('lighthouse', 34, 42, 3.2, 0, { glow: true }),
+      el('ship', 74, 60, 1.9, 4), el('house', 56, 64, 1.3, 2, { open: true }),
+      el('pine', 16, 60, 1.8, 4), el('pine', 22, 64, 1.4, 4), el('figure', 48, 68, 1.1, 1),
+      el('lamp', 62, 68, 1.2, 1, { glow: true }), el('barrel', 68, 70, 0.9, 0),
+      el('cat', 42, 70, 0.95, 3), el('dog', 82, 70, 0.95, 3, { flip: true }),
+      el('kite', 58, 18, 1.0, 0), el('sailboat', 88, 64, 1.05, 2),
+      el('figure', 26, 69, 1.05, 0), el('umbrella', 72, 66, 1.0, 0, { open: true }),
+    ];
+    scatter(r, L, 'cloud', 4, 6, 94, 5, 16, 1.1, 1.8, 4);
+    scatter(r, L, 'bird', 4, 40, 92, 14, 30, 0.7, 1.0);
+    scatter(r, L, 'wave', 7, 4, 96, 62, 73, 1.0, 1.7, 3);
+    scatter(r, L, 'star', 4, 8, 70, 6, 20, 0.5, 0.8);
+    return L;
+  },
+  galleon(r) {
+    // Cover staging: the ship is the subject — near half the canvas
+    // wide, sails reaching into the top third, sea and sky layered
+    // around it instead of empty orange above a toy boat.
+    const L = [
+      el('sun', 13, 15, 2.15, 1, { glow: true }), el('galleon', 47, 46, 4.7, 0),
+      el('sailboat', 86, 63, 1.35, 2), el('island', 90, 68, 1.5, 4),
+      el('palm', 91, 57, 1.7, 4), el('palm', 82, 61, 1.2, 4, { flip: true }),
+      el('barrel', 7, 69, 1.25, 1), el('figure', 15, 67, 1.55, 0),
+      // crew and cargo on the hero herself, so her tells are story
+      // tells spread across the ship — never a ring of clouds
+      el('figure', 35, 53, 1.0, 2), el('cat', 58, 60, 0.9, 3),
+      el('lamp', 65, 50, 1.5, 1, { glow: true }), el('barrel', 29, 61, 0.9, 4),
+      el('kite', 76, 14, 1.1, 0), el('dog', 23, 70, 0.95, 3),
+      el('sailboat', 13, 58, 1.0, 2, { flip: true }),
+      el('umbrella', 71, 66, 1.05, 0, { open: true }),
+    ];
+    scatter(r, L, 'cloud', 5, 22, 94, 6, 22, 1.5, 2.3, 4);
+    // birds placed, not scattered into a tangle over the sails
+    L.push(el('bird', 30, 19, 0.95, 0), el('bird', 57, 11, 1.1, 2),
+      el('bird', 73, 21, 0.9, 1), el('bird', 88, 13, 1.05, 0),
+      el('bird', 41, 27, 0.85, 3), el('bird', 66, 29, 0.95, 2));
+    L.push(el('wave', 12, 71, 1.35, 2), el('wave', 31, 66, 1.15, 1),
+      el('wave', 49, 72, 1.5, 2), el('wave', 65, 67, 1.2, 0),
+      el('wave', 79, 73, 1.4, 1), el('wave', 23, 74, 1.1, 0),
+      el('wave', 57, 64, 1.05, 2), el('wave', 92, 71, 1.25, 1));
+    return L;
+  },
+  alpine(r) {
+    const L = [
+      el('sun', 84, 12, 1.5, 1, { glow: true }), el('mountain', 26, 40, 3.2, 3),
+      el('mountain', 62, 36, 3.8, 2), el('house', 44, 64, 1.5, 0, { open: true }),
+      el('goat', 66, 68, 1.0, 3), el('goat', 74, 70, 0.85, 3, { flip: true }),
+      el('figure', 36, 68, 1.1, 0), el('pine', 14, 62, 1.9, 4), el('pine', 88, 60, 2.1, 4),
+      el('waterfall', 52, 52, 1.6, 2), el('lamp', 30, 67, 1.15, 1, { glow: true }),
+    ];
+    scatter(r, L, 'cloud', 3, 10, 90, 5, 15, 1.0, 1.5, 4);
+    scatter(r, L, 'bird', 4, 16, 84, 12, 26, 0.7, 1.0);
+    scatter(r, L, 'pine', 5, 6, 94, 58, 70, 0.9, 1.5, 5);
+    scatter(r, L, 'flower', 4, 20, 84, 68, 73, 0.6, 0.9);
+    return L;
+  },
+  windmill(r) {
+    const L = [
+      el('sun', 14, 13, 1.6, 1, { glow: true }), el('windmill', 34, 44, 3.2, 3),
+      el('house', 68, 62, 1.6, 0, { open: true }), el('cart', 82, 68, 1.3, 1),
+      el('figure', 56, 68, 1.1, 2), el('figure', 60, 68, 1.0, 0, { flip: true }),
+      el('roundTree', 90, 52, 2.0, 4), el('haystack', 14, 68, 1.3, 1),
+      el('kite', 72, 20, 1.1, 0), el('dog', 48, 70, 0.9, 3),
+      el('cat', 64, 70, 0.95, 3), el('lamp', 24, 66, 1.15, 1, { glow: true }),
+      el('barrel', 76, 69, 0.95, 4), el('goat', 40, 69, 0.95, 3),
+    ];
+    scatter(r, L, 'cloud', 4, 8, 94, 5, 16, 1.0, 1.6, 4);
+    scatter(r, L, 'bird', 4, 20, 88, 12, 28, 0.7, 1.0);
+    scatter(r, L, 'flower', 6, 8, 94, 68, 74, 0.6, 0.95);
+    return L;
+  },
+  orchard(r) {
+    const L = [
+      el('sun', 50, 11, 1.5, 1, { glow: true }), el('house', 84, 58, 1.4, 0, { open: true }),
+      el('figure', 40, 66, 1.15, 2), el('ladder', 58, 56, 1.7, 1),
+      el('barrel', 64, 69, 1.0, 1), el('barrel', 30, 69, 0.95, 4),
+      el('cat', 72, 70, 0.9, 3), el('kite', 20, 18, 1.0, 0),
+    ];
+    scatter(r, L, 'blossomTree', 6, 10, 92, 44, 58, 1.7, 2.4);
+    scatter(r, L, 'bird', 4, 14, 88, 12, 26, 0.7, 1.0);
+    scatter(r, L, 'cloud', 3, 10, 90, 5, 14, 1.0, 1.4, 4);
+    scatter(r, L, 'flower', 5, 8, 94, 68, 74, 0.6, 0.9);
+    return L;
+  },
+  canyon(r) {
+    const L = [
+      el('sun', 50, 12, 1.8, 1, { glow: true }), el('mesa', 20, 44, 3.0, 0),
+      el('mesa', 80, 40, 3.4, 1), el('river', 50, 68, 2.6, 2),
+      el('cactus', 14, 64, 1.5, 4), el('cactus', 90, 66, 1.3, 4, { flip: true }),
+      el('horse', 38, 66, 1.4, 0), el('figure', 62, 68, 1.1, 2),
+      el('tent', 72, 68, 1.2, 3), el('dog', 50, 70, 0.95, 3),
+      el('lamp', 82, 67, 1.1, 1, { glow: true }), el('cat', 26, 70, 0.9, 3),
+    ];
+    scatter(r, L, 'cloud', 3, 12, 90, 5, 15, 1.0, 1.5, 4);
+    scatter(r, L, 'bird', 5, 14, 88, 12, 28, 0.8, 1.2);
+    scatter(r, L, 'cactus', 4, 8, 94, 62, 72, 0.7, 1.1, 5);
+    scatter(r, L, 'flower', 4, 16, 86, 69, 74, 0.55, 0.85);
+    return L;
+  },
+  stilllife(r) {
+    // Seeded stagings: the dominant object, window side and table
+    // scale change per painting so the hall is four rooms, not one.
+    const v = Math.floor(r() * 4);
+    const vaseX = [30, 62, 40, 70][v], bowlX = [58, 34, 68, 42][v];
+    const L = [
+      el('curtain', v % 2 ? 94 : 6, 30, 2.4, v % 5, { flip: v % 2 === 1 }),
+      el('window', v % 2 ? 16 : 84, 22, 1.6, 2, { open: true }),
+      el('table', 50, 67, [3.5, 3.1, 3.9, 3.3][v], 4),
+      el('vase', vaseX, 49, [3.6, 2.9, 3.2, 3.8][v], v % 5),
+      el('fruitBowl', bowlX, 56, [2.9, 3.4, 2.6, 3.1][v], (v + 1) % 5),
+      el('bottle', v % 2 ? 80 : 72, 49, 2.5, 4),
+      el('book', 44, 60, 1.1, 2), el('candle', v % 2 ? 76 : 24, 54, 1.1, 1, { glow: true }),
+      el('cat', v % 2 ? 18 : 82, 68, 1.05, 3), el('globe', v % 2 ? 84 : 16, 58, 1.2, 2),
+      el('paintingMini', [52, 38, 62, 46][v], 16, 1.7, 1), el('violin', 64, 61, 1.45, (v + 3) % 5),
+    ];
+    scatter(r, L, 'flower', 6, vaseX - 10, vaseX + 10, 32, 42, 1.05, 1.45);
+    scatter(r, L, 'fruit', 5, bowlX - 8, bowlX + 10, 49, 55, 0.75, 1.05);
+    scatter(r, L, 'star', 3, v % 2 ? 8 : 76, v % 2 ? 24 : 92, 12, 28, 0.5, 0.8);
+    return L;
+  },
+  market(r) {
+    const L = [
+      el('sun', 88, 11, 1.4, 1, { glow: true }), el('tower', 14, 38, 2.8, 3),
+      el('stall', 38, 60, 2.0, 0), el('stall', 68, 60, 2.0, 2),
+      el('fountain', 53, 68, 1.5, 2), el('cart', 86, 68, 1.3, 1),
+      el('umbrella', 26, 54, 1.2, 0), el('lamp', 92, 58, 1.4, 1, { glow: true }),
+    ];
+    scatter(r, L, 'house', 4, 26, 92, 40, 48, 1.2, 1.7);
+    scatter(r, L, 'figure', 6, 20, 88, 64, 71, 0.95, 1.15);
+    scatter(r, L, 'bird', 4, 18, 86, 10, 24, 0.7, 1.0);
+    scatter(r, L, 'cloud', 3, 24, 90, 5, 14, 1.0, 1.4, 4);
+    scatter(r, L, 'fruit', 5, 30, 76, 56, 62, 0.6, 0.9);
+    return L;
+  },
+  bridge(r) {
+    const L = [
+      el('sun', 50, 30, 1.9, 1, { glow: true }), el('bridge', 50, 58, 3.6, 4),
+      el('tower', 12, 42, 2.4, 3), el('spire', 88, 40, 2.6, 0),
+      el('sailboat', 30, 68, 1.2, 2), el('sailboat', 72, 70, 1.0, 0, { flip: true }),
+      el('lamp', 38, 52, 1.1, 1, { glow: true }), el('lamp', 62, 52, 1.1, 1, { glow: true }),
+      el('figure', 50, 53, 1.0, 0), el('cat', 56, 54, 0.8, 3),
+    ];
+    scatter(r, L, 'house', 4, 20, 84, 40, 47, 1.1, 1.5);
+    scatter(r, L, 'bird', 5, 14, 88, 10, 26, 0.7, 1.05);
+    scatter(r, L, 'cloud', 3, 10, 90, 5, 15, 1.0, 1.5, 4);
+    scatter(r, L, 'wave', 5, 8, 92, 66, 73, 0.9, 1.4, 3);
+    return L;
+  },
+  rooftops(r) {
+    const L = [
+      el('moon', 86, 12, 1.4, 3, { glow: true }), el('spire', 18, 36, 2.8, 0),
+      el('tower', 76, 40, 2.4, 3), el('cat', 44, 52, 1.1, 3),
+      el('figure', 58, 50, 1.05, 0), el('kite', 34, 18, 1.1, 1),
+      el('lamp', 66, 62, 1.3, 1, { glow: true }), el('chimney', 30, 46, 1.2, 0),
+      el('chimney', 88, 52, 1.1, 4),
+    ];
+    scatter(r, L, 'house', 6, 8, 94, 52, 64, 1.5, 2.1);
+    scatter(r, L, 'bird', 4, 16, 80, 12, 28, 0.7, 1.0);
+    scatter(r, L, 'star', 5, 8, 70, 6, 22, 0.5, 0.85);
+    scatter(r, L, 'cloud', 3, 10, 88, 6, 16, 1.0, 1.4, 4);
+    return L;
+  },
+  fountain(r) {
+    const L = [
+      el('sun', 14, 12, 1.5, 1, { glow: true }), el('fountain', 50, 56, 2.8, 2),
+      el('statue', 50, 34, 1.8, 3), el('column', 12, 40, 2.4, 3),
+      el('column', 88, 40, 2.4, 3), el('roundTree', 24, 50, 1.9, 4),
+      el('roundTree', 76, 50, 1.9, 4), el('figure', 34, 68, 1.1, 0),
+      el('figure', 66, 68, 1.05, 2, { flip: true }), el('dog', 58, 70, 0.9, 3),
+      el('umbrella', 82, 62, 1.15, 0), el('cat', 42, 70, 0.95, 3),
+      el('lamp', 16, 66, 1.15, 1, { glow: true }), el('vase', 92, 68, 1.0, 0),
+      el('figure', 24, 69, 1.0, 0), el('kite', 68, 16, 1.0, 1), el('bottle', 8, 70, 1.0, 4),
+    ];
+    scatter(r, L, 'bird', 4, 18, 84, 10, 24, 0.7, 1.0);
+    scatter(r, L, 'cloud', 3, 16, 88, 5, 14, 1.0, 1.4, 4);
+    scatter(r, L, 'flower', 6, 8, 94, 68, 74, 0.6, 0.9);
+    return L;
+  },
+  observatory(r) {
+    const L = [
+      el('moon', 82, 13, 1.7, 3, { glow: true }), el('dome', 38, 52, 2.8, 3),
+      el('telescope', 62, 58, 1.9, 1), el('figure', 54, 68, 1.1, 0),
+      el('pine', 12, 60, 2.0, 4), el('pine', 90, 62, 1.8, 4),
+      el('lamp', 70, 68, 1.2, 1, { glow: true }), el('planet', 20, 16, 1.3, 2),
+      el('house', 78, 66, 1.2, 2, { open: true }),
+    ];
+    scatter(r, L, 'star', 9, 6, 94, 5, 34, 0.5, 0.95);
+    scatter(r, L, 'pine', 4, 6, 96, 62, 70, 0.9, 1.4, 5);
+    scatter(r, L, 'cloud', 3, 12, 88, 8, 18, 1.0, 1.4, 4);
+    return L;
+  },
+  balloon(r) {
+    const L = [
+      el('sun', 86, 12, 1.5, 1, { glow: true }), el('balloon', 38, 30, 3.0, 0),
+      el('balloon', 72, 20, 1.7, 2), el('house', 16, 64, 1.4, 0, { open: true }),
+      el('roundTree', 84, 58, 1.9, 4), el('sailboat', 58, 68, 1.2, 2),
+      el('figure', 30, 68, 1.1, 0), el('dog', 36, 70, 0.9, 3),
+      el('kite', 56, 16, 1.0, 1), el('cat', 46, 70, 0.95, 3),
+      el('house', 68, 64, 1.25, 2, { open: true }), el('lamp', 22, 66, 1.15, 1, { glow: true }),
+      el('barrel', 76, 69, 0.95, 4), el('goat', 90, 69, 0.95, 3, { flip: true }),
+    ];
+    scatter(r, L, 'cloud', 5, 8, 94, 6, 30, 1.0, 1.6, 4);
+    scatter(r, L, 'bird', 5, 12, 90, 12, 32, 0.7, 1.05);
+    scatter(r, L, 'wave', 4, 30, 92, 68, 73, 0.9, 1.3, 3);
+    scatter(r, L, 'flower', 4, 8, 40, 69, 74, 0.6, 0.9);
+    return L;
+  },
+  winter(r) {
+    const L = [
+      el('moon', 14, 12, 1.4, 3, { glow: true }), el('house', 30, 58, 1.9, 0, { open: true }),
+      el('house', 68, 60, 1.7, 2), el('spire', 88, 44, 2.4, 4),
+      el('snowman', 50, 66, 1.4, 3), el('lamp', 42, 62, 1.3, 1, { glow: true }),
+      el('lamp', 78, 64, 1.2, 1, { glow: true }), el('figure', 58, 68, 1.05, 0),
+      el('dog', 64, 70, 0.9, 3), el('cart', 16, 68, 1.2, 1),
+    ];
+    scatter(r, L, 'pine', 6, 6, 96, 54, 68, 1.2, 2.0, 5);
+    scatter(r, L, 'star', 6, 20, 94, 5, 24, 0.5, 0.85);
+    scatter(r, L, 'bird', 3, 30, 80, 12, 26, 0.7, 1.0);
+    return L;
+  },
+  pier(r) {
+    const L = [
+      el('moon', 30, 16, 1.9, 3, { glow: true }), el('moon', 72, 12, 1.1, 3, { glow: true }),
+      el('lighthouse', 90, 44, 2.2, 0, { glow: true }), el('pier', 44, 62, 3.0, 4),
+      el('figure', 36, 56, 1.1, 0), el('figure', 48, 56, 1.05, 2, { flip: true }),
+      el('lamp', 24, 54, 1.3, 1, { glow: true }), el('lamp', 62, 54, 1.3, 1, { glow: true }),
+      el('sailboat', 14, 66, 1.2, 2), el('cat', 54, 58, 0.85, 3),
+      el('barrel', 80, 68, 0.95, 1), el('dog', 68, 59, 0.9, 3),
+      el('house', 8, 56, 1.15, 2, { open: true }), el('kite', 52, 18, 1.0, 0),
+      el('figure', 30, 57, 1.0, 1), el('umbrella', 76, 57, 1.0, 0, { open: true }),
+    ];
+    scatter(r, L, 'star', 8, 6, 94, 5, 30, 0.5, 0.9);
+    scatter(r, L, 'wave', 6, 4, 96, 64, 73, 0.9, 1.5, 3);
+    scatter(r, L, 'bird', 3, 40, 86, 14, 28, 0.7, 1.0);
+    return L;
+  },
 };
 
-export const SCENES = [
-  {
-    name: 'Dawn Pool', hour: '6 AM · FIRST LIGHT', seed: 1101,
-    sky: ['#ffd9a0', '#fff3d6'], sea: '#7fd4c1', pool: '#5ec8b4', deep: '#2a9d8f',
-    sand: '#f2dfae', rock: '#8a7a68', rockDark: '#66584a', sun: [96, 84, 34, '#ffb703'],
-    mood: 'rays', diffs: [
-      D.move('crab', 0, 74, -30, 'The crab climbed a new rock'),
-      D.color('star', 0, '#4cc9f0', 'The starfish turned blue'),
-      D.open(0, 'The clam opened its shell'),
-      D.vanish('fish', 2, 'A pink fish slipped away'),
-      D.color('boat', 0, '#ff6b81', 'The paper boat turned pink'),
-      D.grow('anemone', 1, 1.55, 'The anemone bloomed bigger'),
-      D.vanish('bird', 1, 'A gull flew off'),
-    ],
-  },
-  {
-    name: 'Morning Kelp', hour: '8 AM · KELP SWAY', seed: 2202,
-    sky: ['#aee3f5', '#e8f9ff'], sea: '#4fb8d9', pool: '#3fb6c9', deep: '#1d7a9e',
-    sand: '#f5e6b8', rock: '#7d7468', rockDark: '#5a5248', sun: [520, 70, 30, '#ffd93d'],
-    mood: 'rays', diffs: [
-      D.move('hermit', 0, 66, 6, 'The hermit crab moved house'),
-      D.color('anemone', 0, '#ffd166', 'The anemone turned gold'),
-      D.vanish('urchin', 1, 'A sea urchin rolled away'),
-      D.flip('boat', 0, 'The paper boat turned around'),
-      D.color('fish', 0, '#c77dff', 'The orange fish turned purple'),
-      D.appear('star', 300, 352, 0.9, '#ff6b81', 'A new starfish arrived'),
-      D.shrink('weed', 1, 0.55, 'The kelp shrank in the sun'),
-    ],
-  },
-  {
-    name: 'Noon Reef', hour: '12 PM · BRIGHT AND BUSY', seed: 3303,
-    sky: ['#6ec6f0', '#d6f2ff'], sea: '#2ea8d8', pool: '#25b2c4', deep: '#12708e',
-    sand: '#f8ecc0', rock: '#8d8578', rockDark: '#665e52', sun: [300, 58, 36, '#fff3b0'],
-    mood: 'rays', diffs: [
-      D.move('crab', 1, -80, 22, 'The crab sidled down the rock'),
-      D.color('coral', 0, '#4cc9f0', 'The coral turned blue'),
-      D.open(3, 'The purple clam opened'),
-      D.vanish('seahorse', 1, 'A seahorse drifted off'),
-      D.grow('star', 3, 1.5, 'The yellow starfish grew'),
-      D.color('jelly', 0, '#7ee08a', 'The jellyfish turned green'),
-      D.move('fish', 4, -70, -34, 'A little fish darted away'),
-      D.vanish('cloud', 2, 'A cloud melted away'),
-    ],
-  },
-  {
-    name: 'Coral Nursery', hour: '2 PM · BABY CORALS', seed: 4404,
-    sky: ['#9adcf2', '#e6fbff'], sea: '#3fc1c9', pool: '#2fb3a8', deep: '#177e74',
-    sand: '#f3e2b0', rock: '#7a6f63', rockDark: '#574e44', sun: [470, 66, 30, '#ffe66d'],
-    mood: 'bubbles', diffs: [
-      D.appear('anemone', 300, 420, 0.95, '#ff9f43', 'A baby anemone appeared'),
-      D.color('star', 1, '#7ee08a', 'The starfish turned green'),
-      D.move('crab', 2, 84, -14, 'The pink crab wandered off'),
-      D.open(1, 'The blue clam opened'),
-      D.vanish('fish', 1, 'A blue fish hid in the coral'),
-      D.flip('hermit', 1, 'The hermit crab turned around'),
-      D.grow('coral', 1, 1.5, 'The pink coral sprouted'),
-      D.color('shell', 2, '#7ee08a', 'A shell turned sea-green'),
-    ],
-  },
-  {
-    name: 'Golden Hour', hour: '6 PM · HONEY LIGHT', seed: 5505,
-    sky: ['#ffb26b', '#ffe8c8'], sea: '#e8906f', pool: '#d98a68', deep: '#9e5a44',
-    sand: '#f0d49a', rock: '#7d6353', rockDark: '#5a463a', sun: [110, 150, 40, '#ff8c42'],
-    mood: 'rays', diffs: [
-      D.stripes('#2a9d8f', 'The lighthouse stripes turned teal'),
-      D.move('star', 2, 62, -40, 'The starfish climbed the rock'),
-      D.vanish('boat', 0, 'The paper boat sailed away'),
-      D.color('crab', 0, '#4cc9f0', 'The big crab turned blue'),
-      D.open(2, 'The sandy clam opened'),
-      D.grow('jelly', 1, 1.6, 'A jellyfish swelled up'),
-      D.vanish('weed', 4, 'A kelp frond washed away'),
-      D.color('fish', 3, '#ff6b81', 'The yellow fish turned pink'),
-    ],
-  },
-  {
-    name: 'Lighthouse Cove', hour: '7 PM · LAMP LIT', seed: 6606,
-    sky: ['#7a6fb0', '#f2c4a0'], sea: '#4a6fa5', pool: '#3d7a9e', deep: '#274b6b',
-    sand: '#e8d2a0', rock: '#6b5f63', rockDark: '#4a4048', sun: [88, 128, 30, '#ff9e6b'],
-    mood: 'lamp', diffs: [
-      D.color('boat', 0, '#ffd166', 'The paper boat turned gold'),
-      D.move('urchin', 0, 70, 30, 'The urchin rolled downhill'),
-      D.color('anemone', 3, '#ff6b81', 'The anemone turned pink'),
-      D.vanish('crab', 1, 'A crab hid under the rock'),
-      D.appear('fish', 252, 356, 0.95, '#ffd166', 'A gold fish swam in'),
-      D.open(4, 'The little clam opened'),
-      D.shrink('star', 0, 0.55, 'The starfish shrank'),
-      D.flip('seahorse', 0, 'The seahorse turned around'),
-      D.vanish('bird', 0, 'A gull headed home'),
-    ],
-  },
-  {
-    name: 'Storm Surge', hour: '4 PM · WILD WEATHER', seed: 7707,
-    sky: ['#5a6b84', '#9fb2c4'], sea: '#3d5a73', pool: '#2f6b7a', deep: '#1d4250',
-    sand: '#d9c69a', rock: '#5f5a55', rockDark: '#403c38', sun: [500, 64, 26, '#cfd8dc'],
-    mood: 'rain', diffs: [
-      D.move('boat', 0, 92, 16, 'The storm pushed the boat'),
-      D.color('star', 3, '#e8553e', 'The starfish turned red'),
-      D.vanish('jelly', 0, 'A jellyfish sank from sight'),
-      D.grow('weed', 0, 1.5, 'The kelp reared up'),
-      D.open(0, 'The clam snapped open'),
-      D.move('hermit', 1, -76, -20, 'The hermit crab fled the rain'),
-      D.color('coral', 2, '#c77dff', 'The coral turned purple'),
-      D.vanish('cloud', 0, 'A storm cloud broke apart'),
-      D.flip('crab', 2, 'The pink crab turned around'),
-    ],
-  },
-  {
-    name: 'Hermit Highway', hour: '10 AM · SHELL TRAFFIC', seed: 8808,
-    sky: ['#8fd8e8', '#e2f7f2'], sea: '#35b5a8', pool: '#2aa198', deep: '#166b66',
-    sand: '#f6e7ba', rock: '#857463', rockDark: '#5f5142', sun: [140, 66, 32, '#ffd93d'],
-    mood: 'bubbles', diffs: [
-      D.move('hermit', 0, 88, -26, 'A hermit crab took the highway'),
-      D.move('hermit', 1, -84, 8, 'The other hermit went west'),
-      D.color('shell', 0, '#4cc9f0', 'A shell turned sky blue'),
-      D.vanish('star', 3, 'A starfish wandered off'),
-      D.appear('shell', 386, 492, 0.95, '#ff9f43', 'A new shell washed in'),
-      D.grow('anemone', 0, 1.55, 'The purple anemone bloomed'),
-      D.color('fish', 2, '#ffd166', 'The pink fish turned gold'),
-      D.open(3, 'The purple clam opened'),
-      D.shrink('urchin', 2, 0.5, 'The urchin shrank shyly'),
-    ],
-  },
-  {
-    name: 'Pearl Hollow', hour: '11 AM · PEARL LIGHT', seed: 9909,
-    sky: ['#b8e6f2', '#f2fbf2'], sea: '#5cc8b8', pool: '#45b8a8', deep: '#237a6e',
-    sand: '#f8eed0', rock: '#8a7d6e', rockDark: '#63584a', sun: [430, 60, 30, '#fff3b0'],
-    mood: 'bubbles', diffs: [
-      D.open(0, 'A pearl gleamed in the clam'),
-      D.open(1, 'Another clam opened too'),
-      D.color('star', 0, '#f7c8d8', 'The starfish turned pearl pink'),
-      D.move('crab', 0, 66, 34, 'The crab slid down to the sand'),
-      D.vanish('anemone', 1, 'An anemone closed and hid'),
-      D.appear('jelly', 340, 176, 0.8, '#ffd166', 'A gold jellyfish drifted in'),
-      D.flip('boat', 0, 'The paper boat turned around'),
-      D.grow('shell', 3, 1.5, 'A shell grew grander'),
-      D.color('seahorse', 1, '#ffd166', 'The seahorse turned gold'),
-      D.move('fish', 0, 78, 30, 'A fish darted to the shallows'),
-    ],
-  },
-  {
-    name: 'Volcano Vent', hour: '1 PM · WARM SPRINGS', seed: 10110,
-    sky: ['#f2b8a0', '#ffe8d6'], sea: '#c97a5e', pool: '#b86a52', deep: '#7a4030',
-    sand: '#e8cfa0', rock: '#5c4a42', rockDark: '#3e302a', sun: [300, 56, 34, '#ffb26b'],
-    mood: 'bubbles', diffs: [
-      D.color('coral', 0, '#ffd166', 'The coral turned gold'),
-      D.color('coral', 1, '#4cc9f0', 'The pink coral turned blue'),
-      D.move('urchin', 1, -72, -34, 'The urchin rolled uphill'),
-      D.vanish('weed', 2, 'A kelp frond wilted away'),
-      D.grow('anemone', 0, 1.6, 'The anemone loved the warmth'),
-      D.open(2, 'The sandy clam opened'),
-      D.color('crab', 1, '#7ee08a', 'A crab turned green'),
-      D.appear('star', 246, 356, 0.9, '#4cc9f0', 'A blue starfish arrived'),
-      D.shrink('fish', 2, 0.55, 'A fish shrank in the heat'),
-      D.stripes('#4cc9f0', 'The lighthouse stripes turned blue'),
-    ],
-  },
-  {
-    name: 'Moonlit Lagoon', hour: '9 PM · MOONRISE', seed: 11111,
-    sky: ['#2b3a67', '#6b7fb8'], sea: '#2e4a73', pool: '#2a5a7a', deep: '#173550',
-    sand: '#cbb98f', rock: '#4e4a5e', rockDark: '#353240', sun: [492, 72, 30, '#f4f1de'],
-    mood: 'stars', diffs: [
-      D.color('jelly', 0, '#ffd166', 'A jellyfish glowed gold'),
-      D.color('jelly', 1, '#ff7ab6', 'The other jelly glowed pink'),
-      D.vanish('bird', 2, 'A gull went to roost'),
-      D.move('boat', 0, -84, 10, 'The boat drifted west'),
-      D.open(4, 'The little clam opened'),
-      D.grow('star', 1, 1.5, 'A starfish grew in moonlight'),
-      D.color('anemone', 3, '#ff6b81', 'An anemone turned rose'),
-      D.vanish('fish', 4, 'A little fish went to sleep'),
-      D.flip('hermit', 0, 'The hermit crab turned around'),
-      D.appear('crab', 356, 330, 0.95, '#c77dff', 'A purple crab crept in'),
-    ],
-  },
-  {
-    name: 'Midnight Tide', hour: '12 AM · HIGH TIDE', seed: 12112,
-    sky: ['#141b3d', '#33406e'], sea: '#1d3355', pool: '#1d4a63', deep: '#0f2c40',
-    sand: '#b8a67e', rock: '#3e3a4e', rockDark: '#2a2738', sun: [104, 70, 28, '#eef2ff'],
-    mood: 'stars', diffs: [
-      D.stripes('#ffd166', 'The lighthouse stripes turned gold'),
-      D.move('crab', 1, -88, -18, 'A crab climbed in the dark'),
-      D.color('star', 2, '#4cc9f0', 'A starfish glowed blue'),
-      D.vanish('seahorse', 0, 'A seahorse vanished'),
-      D.open(1, 'The blue clam opened'),
-      D.grow('jelly', 0, 1.55, 'A jellyfish swelled with light'),
-      D.color('boat', 0, '#c77dff', 'The paper boat turned purple'),
-      D.move('star', 0, 70, 36, 'A starfish slid to the pool'),
-      D.shrink('weed', 5, 0.5, 'The kelp sank down'),
-      D.appear('anemone', 306, 446, 1.0, '#7ee08a', 'A green anemone bloomed'),
-    ],
-  },
-];
+const TELL_LABEL = {
+  vanished: (t) => `The ${t} was painted out`,
+  appeared: (t) => `A ${t} appeared from nowhere`,
+  recolored: (t) => `The ${t} wears the wrong pigment`,
+  moved: (t) => `The ${t} shifted from its place`,
+  grown: (t) => `The ${t} grew too grand`,
+  shrunk: (t) => `The ${t} shrank shyly`,
+  flipped: (t) => `The ${t} faces the wrong way`,
+  opened: (t) => `The ${t} was opened wrongly`,
+  restriped: (t) => `The ${t} was restriped`,
+  signature: () => 'The signature is not his hand',
+  shadow: (t) => `The ${t} casts a false shadow`,
+  counted: (t) => `One ${t} too many`,
+  tilted: (t) => `The ${t} leans off true`,
+  relit: (t) => `The ${t} burns that should be dark`,
+};
 
-function baseEntities(scene) {
-  const rand = rng(scene.seed);
-  const counts = {};
-  return SLOTS.map(([type, x, y, s, colours], i) => {
-    const nth = counts[type] || 0;
-    counts[type] = nth + 1;
-    const still = type === 'lighthouse' || type === 'cloud';
-    const jx = still ? 0 : (rand() - 0.5) * 22;
-    const jy = still ? 0 : (rand() - 0.5) * 14;
+const PRETTY = {
+  sun: 'sun', moon: 'moon', cloud: 'cloud', bird: 'bird', star: 'star', planet: 'planet',
+  mountain: 'peak', mesa: 'mesa', pine: 'pine', roundTree: 'tree', blossomTree: 'blossom tree',
+  house: 'house', tower: 'tower', spire: 'spire', lighthouse: 'lighthouse', ship: 'ship',
+  galleon: 'galleon', sailboat: 'sailboat', wave: 'wave', figure: 'figure', sitter: 'sitter',
+  hat: 'hat', horse: 'horse', goat: 'goat', vase: 'vase', fruitBowl: 'fruit bowl', fruit: 'fruit',
+  flower: 'flower', bottle: 'bottle', book: 'book', candle: 'candle', bridge: 'bridge',
+  windmill: 'windmill', balloon: 'balloon', kite: 'kite', cat: 'cat', dog: 'dog', lamp: 'lamp',
+  fountain: 'fountain', statue: 'statue', column: 'column', curtain: 'curtain',
+  chandelier: 'chandelier', table: 'table', window: 'window', umbrella: 'umbrella',
+  cart: 'cart', barrel: 'barrel', haystack: 'haystack', waterfall: 'waterfall', cactus: 'cactus',
+  palm: 'palm', island: 'island', river: 'river', tent: 'tent', stall: 'market stall',
+  chimney: 'chimney', dome: 'observatory dome', telescope: 'telescope', snowman: 'snowman',
+  pier: 'pier', ladder: 'ladder', globe: 'globe', paintingMini: 'little painting', violin: 'violin',
+  signature: 'signature',
+};
+
+// Build one painting: original elements + registered tells + forgery.
+export function buildPainting(p) {
+  const r = rng(p.seed);
+  const original = RECIPES[p.genre](r);
+  // Seeded composition jitter so no two canvases share a layout.
+  for (const e of original) {
+    e.x += (r() - 0.5) * 3; e.y += (r() - 0.5) * 2;
+    e.x = Math.max(4, Math.min(96, e.x)); e.y = Math.max(5, Math.min(72, e.y));
+  }
+  original.push(el('signature', 87, 68.5, 1.0, 4));
+
+  const tellCount = 13 + (p.id % 4); // 13..16 tells per painting
+  const order = original.map((_, i) => i);
+  // Shuffle with the painting seed, signature always included.
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]];
+  }
+  const sigIdx = original.length - 1;
+  // Stage the story tells first: heroes, figures and lit things are
+  // picked before scatter (clouds, waves), so the rings a player
+  // earns read as a forger's mistakes, not weather. The kind
+  // multiset per painting is unchanged — kinds are only matched to
+  // the elements they dramatise best (flipped flags, restriped sun,
+  // a figure's false shadow), so every total stays exact.
+  const HERO = new Set(['galleon', 'ship', 'sitter', 'lighthouse', 'windmill', 'balloon',
+    'bridge', 'fountain', 'dome', 'mesa', 'mountain', 'tower', 'spire', 'stall', 'pier']);
+  // Everything that is not weather/water scatter is a story element:
+  // figures, animals, props and architecture carry the tells. Scatter
+  // is penalised hard — a circled cloud tells no forger story, and
+  // recipes now hold enough story elements that scatter is only ever
+  // a last resort (birds/flowers least-bad: vanished/counted reads).
+  const SCATTER_PENALTY = { cloud: 46, wave: 46, star: 42, flower: 30, fruit: 30, bird: 20 };
+  const stageScore = (e) => (HERO.has(e.t) ? 34 : 22)
+    + e.s * 6 - (SCATTER_PENALTY[e.t] || 0);
+  const candidates = order.filter((i) => i !== sigIdx)
+    .map((i) => ({ i, s: stageScore(original[i]) + r() * 5 }))
+    .sort((a, b) => b.s - a.s).map((o) => o.i);
+  const picked = [sigIdx, ...candidates].slice(0, tellCount);
+
+  const forgery = original.map((e) => ({ ...e }));
+  const NONSIG = KINDS.filter((k) => k.id !== 'signature').map((k) => k.id);
+  const kindList = picked.map((idx, k) => (idx === sigIdx ? 'signature'
+    : NONSIG[(p.id * 5 + k * 3) % NONSIG.length]));
+  const PREF = {
+    flipped: { galleon: 100, ship: 100, sailboat: 95, figure: 82, sitter: 80, tower: 72, tent: 72, cat: 62, dog: 62, horse: 62, bird: 45 },
+    restriped: { sun: 100, moon: 96, lighthouse: 88, stall: 86, balloon: 84, galleon: 38, ship: 38, sailboat: 60, curtain: 66 },
+    shadow: { figure: 96, sitter: 92, cat: 84, dog: 84, horse: 84, goat: 80, house: 68, pine: 62, roundTree: 62, cloud: -60, bird: -60, sun: -60, moon: -60, star: -60 },
+    vanished: { sailboat: 90, cat: 86, figure: 84, bird: 78, dog: 80, kite: 76, cloud: 34, wave: 30 },
+    appeared: { sailboat: 88, cat: 84, bird: 82, star: 78, kite: 78, figure: 76, cloud: 36, wave: 32 },
+    recolored: { hat: 92, vase: 90, sitter: 86, figure: 84, flower: 80, fruit: 78, palm: 72, roundTree: 70, cloud: 18, wave: 22 },
+    grown: { palm: 86, pine: 84, roundTree: 84, mountain: 82, galleon: 80, figure: 78, cloud: 30, wave: 28 },
+    shrunk: { palm: 84, pine: 82, lighthouse: 84, figure: 78, ship: 78, cloud: 30, wave: 28 },
+    moved: { sailboat: 92, cat: 88, figure: 86, ship: 84, island: 64, house: 60, cloud: 30, wave: 26 },
+    opened: { house: 100, window: 98, book: 96, umbrella: 94, curtain: 88, table: 84, bottle: 82, tower: 80, tent: 80, stall: 78, cloud: -70, bird: -70, wave: -70, sun: -50 },
+    relit: { lamp: 100, candle: 98, lighthouse: 96, chandelier: 92, window: 86, house: 84, sun: 8, moon: 8, bird: -70, cloud: -70, wave: -70 },
+    counted: { bird: 90, flower: 86, fruit: 84, pine: 80, barrel: 80, star: 76, wave: 42, cloud: 46 },
+    tilted: { lighthouse: 92, tower: 90, spire: 88, figure: 84, pine: 80, ship: 80, galleon: 80, bird: 34, cloud: 26 },
+  };
+  // Hard sense rules: a kind only lands where it visibly happens.
+  // Opened needs a door/lid, relit needs a lamp, a shadow needs
+  // ground, flipped needs an asymmetric subject (a flipped vase is
+  // invisible), recolored needs a painter that uses the accent.
+  // No more opened clouds, relit waves or tilted water.
+  const KIND_OK = {
+    opened: new Set(['window', 'book', 'house', 'umbrella', 'stall', 'dome', 'curtain', 'table', 'bottle', 'barrel', 'tower', 'windmill', 'tent']),
+    relit: new Set(['lamp', 'candle', 'lighthouse', 'chandelier', 'window', 'house', 'tower', 'spire', 'windmill', 'dome', 'sun', 'moon']),
+    shadow: new Set(['figure', 'sitter', 'cat', 'dog', 'horse', 'goat', 'house', 'pine', 'roundTree', 'blossomTree', 'statue', 'snowman', 'lighthouse', 'tower', 'windmill', 'vase', 'fruitBowl', 'table', 'column', 'fountain', 'barrel', 'cart', 'stall', 'umbrella', 'lamp', 'cactus', 'palm', 'haystack', 'tent']),
+    restriped: new Set(['sun', 'moon', 'lighthouse', 'stall', 'balloon', 'galleon', 'ship', 'sailboat', 'curtain', 'umbrella', 'kite', 'hat', 'tent', 'figure', 'sitter', 'vase', 'bottle', 'book', 'table', 'barrel', 'cart', 'fruitBowl', 'globe']),
+    flipped: new Set(['galleon', 'ship', 'sailboat', 'figure', 'sitter', 'cat', 'dog', 'horse', 'goat', 'bird', 'tower', 'tent', 'house', 'windmill', 'balloon', 'kite', 'umbrella', 'statue', 'telescope', 'ladder', 'cart', 'violin', 'hat', 'curtain', 'palm', 'island']),
+    recolored: new Set(['hat', 'vase', 'sitter', 'figure', 'flower', 'fruit', 'palm', 'roundTree', 'blossomTree', 'pine', 'house', 'tower', 'spire', 'lighthouse', 'ship', 'galleon', 'sailboat', 'cat', 'dog', 'horse', 'goat', 'bird', 'balloon', 'kite', 'umbrella', 'fruitBowl', 'bottle', 'book', 'bridge', 'windmill', 'fountain', 'statue', 'column', 'curtain', 'table', 'window', 'stall', 'cart', 'barrel', 'haystack', 'chimney', 'dome', 'snowman', 'pier', 'globe', 'paintingMini', 'violin', 'tent', 'mountain', 'mesa', 'cactus', 'island', 'river', 'planet', 'ladder']),
+    tilted: new Set(['lighthouse', 'tower', 'spire', 'figure', 'sitter', 'pine', 'roundTree', 'blossomTree', 'ship', 'galleon', 'sailboat', 'house', 'windmill', 'column', 'statue', 'chimney', 'ladder', 'telescope', 'umbrella', 'lamp', 'candle', 'vase', 'bottle', 'book', 'hat', 'cat', 'dog', 'horse', 'goat', 'snowman', 'balloon', 'kite', 'table', 'globe', 'violin', 'fruitBowl', 'barrel', 'cart', 'stall', 'fountain', 'dome', 'bridge', 'pier', 'mesa', 'mountain', 'palm', 'cactus', 'tent', 'curtain', 'window', 'paintingMini', 'chandelier', 'haystack']),
+  };
+  const assigned = new Map([[sigIdx, 'signature']]);
+  const pairs = [];
+  kindList.forEach((kind, k) => {
+    if (kind === 'signature') return;
+    picked.forEach((idx) => {
+      if (idx === sigIdx) return;
+      const e = original[idx];
+      let score = ((PREF[kind] || {})[e.t] ?? 50) + e.s * 2;
+      if (KIND_OK[kind] && !KIND_OK[kind].has(e.t)) score -= 220;
+      if (SCATTER_PENALTY[e.t]) score -= SCATTER_PENALTY[e.t];
+      pairs.push({ kind, k, idx, score });
+    });
+  });
+  // Assign scarcest kinds first: a flipped slot with only four
+  // asymmetric subjects must claim one before recolored/moved slots
+  // (which fit almost anything) steal them all — plain score-greedy
+  // left flipped vases and relit islands behind.
+  const slotOptions = new Map();
+  for (const pr of pairs) {
+    if (!slotOptions.has(pr.k)) slotOptions.set(pr.k, []);
+    slotOptions.get(pr.k).push(pr);
+  }
+  const slots = [...slotOptions.entries()].map(([k, opts]) => ({
+    k,
+    opts: opts.sort((a, b) => b.score - a.score),
+    okCount: opts.filter((o) => o.score > -100).length,
+  })).sort((a, b) => a.okCount - b.okCount);
+  for (const slot of slots) {
+    const pick = slot.opts.find((o) => !assigned.has(o.idx));
+    if (pick) assigned.set(pick.idx, pick.kind);
+  }
+  const tells = picked.map((idx) => {
+    const kind = assigned.get(idx);
+    const e = forgery[idx];
+    const base = original[idx];
+    if (kind === 'vanished') e.hidden = true;
+    else if (kind === 'appeared') { base.hidden = true; e.hidden = false; }
+    else if (kind === 'recolored') e.c = (e.c + 2) % 5;
+    else if (kind === 'moved') { e.x += e.x < 50 ? 7 : -7; e.y += e.y < 38 ? 3.5 : -3.5; }
+    else if (kind === 'grown') e.s *= 1.45;
+    else if (kind === 'shrunk') e.s *= 0.6;
+    else if (kind === 'flipped') e.flip = !e.flip;
+    else if (kind === 'opened') e.open = !e.open;
+    else if (kind === 'restriped') e.stripe = !e.stripe;
+    else if (kind === 'signature') e.stripe = true;
+    else if (kind === 'shadow') e.shadowDx = 5;
+    else if (kind === 'counted') forgery.push({ ...e, x: e.x + 6.5, y: e.y + 1.5, s: e.s * 0.9 });
+    else if (kind === 'tilted') e.rot = 0.38;
+    else if (kind === 'relit') e.glow = !e.glow;
     return {
-      id: type + '-' + nth, type, nth,
-      x: x + jx, y: y + jy, s: s * (0.94 + rand() * 0.12),
-      rot: (rand() - 0.5) * 0.35, flip: rand() < 0.5 ? 1 : -1,
-      color: colours[0], open: false, stripes: '#e8553e', seed: scene.seed + i * 37,
+      idx, kind, x: base.x, y: base.y,
+      fx: e.x, fy: e.y,
+      // ring sized to the subject, capped so neighbouring rings in a
+      // busy corner stay separate circles, not one gold tangle
+      rad: Math.round(Math.max(26, Math.min(54, 17 + base.s * 7.5))),
+      label: kind === 'flipped' && ['galleon', 'ship', 'sailboat'].includes(base.t)
+        ? 'The flags face the wrong way'
+        : TELL_LABEL[kind](PRETTY[base.t] || base.t),
     };
   });
+
+  return { ...p, original, forgery, tells, par: 55 + tellCount * 9, limit: 300 };
 }
 
-// Build one scene: base entities, twin entities, resolved differences
-// with click points on both panels.
-export function buildScene(index) {
-  const scene = SCENES[index];
-  const base = baseEntities(scene);
-  const twin = base.map((e) => ({ ...e }));
-  const byKey = {};
-  twin.forEach((e) => { byKey[e.id] = e; });
-  const baseByKey = {};
-  base.forEach((e) => { baseByKey[e.id] = e; });
+export const GALLERY = PAINTINGS.map(buildPainting);
 
-  const diffs = scene.diffs.map((d, i) => {
-    let left = null, right = null;
-    if (d.op === 'appear') {
-      const e = {
-        id: 'extra-' + i, type: d.type, nth: 99, x: d.x, y: d.y, s: d.s,
-        rot: 0.1, flip: 1, color: d.to, open: false, stripes: '#e8553e',
-        seed: scene.seed + 900 + i,
-      };
-      twin.push(e);
-      left = { x: d.x, y: d.y }; right = { x: d.x, y: d.y };
-    } else {
-      const t = byKey[d.type + '-' + d.nth];
-      const b = baseByKey[d.type + '-' + d.nth];
-      left = { x: b.x, y: b.y };
-      if (d.op === 'move') { t.x += d.dx; t.y += d.dy; }
-      if (d.op === 'color') t.color = d.to;
-      if (d.op === 'open') t.open = true;
-      if (d.op === 'flip') t.flip = -t.flip;
-      if (d.op === 'grow' || d.op === 'shrink') t.s *= d.f;
-      if (d.op === 'stripes') t.stripes = d.to;
-      if (d.op === 'vanish') t.gone = true;
-      right = { x: t.x, y: t.y };
-    }
-    return { id: i, op: d.op, label: d.label, left, right, r: 44 };
-  });
-
-  return { index, scene, base, twin: twin.filter((e) => !e.gone), diffs };
-}
-
-export const TOTAL_SCENES = SCENES.length;
-export const TOTAL_DIFFS = SCENES.reduce((n, s) => n + s.diffs.length, 0);
-export const CREATURES_PER_POOL = SLOTS.length;
-export const DIFF_KINDS = [...new Set(SCENES.flatMap((s) => s.diffs.map((d) => d.op)))];
+export const COUNTS = {
+  paintings: GALLERY.length,
+  tells: GALLERY.reduce((n, p) => n + p.tells.length, 0),
+  kinds: KINDS.length,
+  tools: TOOLS.length,
+  medals: MEDALS.length,
+  wings: WINGS.length,
+  perPainting: GALLERY.map((p) => p.tells.length),
+  kindTotals: Object.fromEntries(KINDS.map((k) => [
+    k.id, GALLERY.reduce((n, p) => n + p.tells.filter((t) => t.kind === k.id).length, 0),
+  ])),
+};

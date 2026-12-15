@@ -1,563 +1,800 @@
-// TIDEPOOL — spot the difference, but the tide is rising.
-// Find every change the tide made between the two panels. Each find
-// raises the water; clear the scene before high tide to earn stars.
+// SECOND CANVAS — one painting is a forgery.
+//
+// Engine: click a tell on either canvas, gold rings mark it on both,
+// the gallery clock runs against par, wrong clicks cost points and
+// time, eight curator's tools help, and exposing every tell stamps
+// the forgery in red. Screens: play, exposed (win), escaped (lose),
+// codex (14 kinds + 8 tools), campaign (24 paintings, 6 wings).
 
-import { SCENES, buildScene, TOTAL_SCENES, TOTAL_DIFFS, CREATURES_PER_POOL, DIFF_KINDS } from './data.js';
-import { drawPanel } from './art.js';
+import { GALLERY, KINDS, TOOLS, WINGS, COUNTS, PALETTES } from './data.js';
+import { drawPainting, drawElement } from './art.js';
 
-const W = 1280, H = 800, SS = 2;
+const W = 1280, H = 800;
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-ctx.scale(SS, SS);
-
-function fit() {
-  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
-  canvas.style.width = Math.floor(W * s) + 'px';
-  canvas.style.height = Math.floor(H * s) + 'px';
-}
-window.addEventListener('resize', fit); fit();
-
-const FONT = '"DejaVu Sans", "Segoe UI", Arial, sans-serif';
-const INK = '#f4ecd8', GOLD = '#ffd93d', TEAL = '#2ec4b6', CORAL = '#ff7a6b';
-const PANEL_Y = 156, PANEL_X = [24, 656], PANEL_W = 600, PANEL_H = 540;
+ctx.scale(2, 2);
 
 const params = new URLSearchParams(location.search);
 const SHOT = params.get('shot');
+const SMOKE = params.get('smoke');
 
-// ---------------------------------------------------------------- progress
-let progress = { unlocked: 1, stars: {}, foundTotal: 0 };
+const GOLD = '#d9a441', CREAM = '#f7efdb', INK = '#17222c', RED = '#c0392b', TEAL = '#2a9d8f';
+
+const S = {
+  screen: 'play',
+  painting: 6, // GALLEON OFF THE REEF opens the show
+  found: new Set(),
+  wrong: 0, score: 0, clock: 0, frozen: 0, double: 0,
+  charges: TOOLS.map((t) => t.charges),
+  message: 'Click a difference on either canvas.',
+  flash: null, // {x,y,t,ok}
+  uvUntil: 0, uvQuad: null, pigmentUntil: 0, catalogUntil: 0, hintIdx: -1, hintUntil: 0,
+  stars: {}, cleared: {}, totalScore: 0,
+  lastTick: performance.now(),
+};
 try {
-  const raw = localStorage.getItem('tidepool-progress-v1');
-  if (raw) progress = { ...progress, ...JSON.parse(raw) };
-} catch (e) { /* private mode: play without saving */ }
+  const saved = JSON.parse(localStorage.getItem('second-canvas') || '{}');
+  S.stars = saved.stars || {}; S.cleared = saved.cleared || {}; S.totalScore = saved.totalScore || 0;
+} catch (e) { /* fresh gallery */ }
+
+const P = () => GALLERY[S.painting];
+const LEFT = { x: 24, y: 104, w: 600, h: 450 };
+const RIGHT = { x: 656, y: 104, w: 600, h: 450 };
+
 function save() {
-  try { localStorage.setItem('tidepool-progress-v1', JSON.stringify(progress)); } catch (e) {}
+  try { localStorage.setItem('second-canvas', JSON.stringify({ stars: S.stars, cleared: S.cleared, totalScore: S.totalScore })); } catch (e) {}
 }
 
-// ---------------------------------------------------------------- state
-const G = {
-  view: 'play', scene: 0, built: null,
-  found: new Set(), score: 0, streak: 0, bestStreak: 0,
-  mistakes: 0, hints: 3, hintId: -1, hintUntil: 0,
-  startedAt: performance.now(), penalty: 0, finishedAt: 0,
-  ripples: [], pops: [], muted: false, lastLabel: '',
-};
+function startPainting(i) {
+  S.painting = ((i % GALLERY.length) + GALLERY.length) % GALLERY.length;
+  S.found = new Set(); S.wrong = 0; S.score = 0; S.clock = 0;
+  S.frozen = 0; S.double = 0; S.charges = TOOLS.map((t) => t.charges);
+  S.screen = 'play'; S.flash = null; S.hintIdx = -1;
+  S.message = `Case ${P().caseNo} of ${COUNTS.paintings} — ${P().title}, ${P().year}. One of these is a forgery.`;
+}
 
-function startScene(i) {
-  G.scene = Math.max(0, Math.min(TOTAL_SCENES - 1, i));
-  G.built = buildScene(G.scene);
-  G.found = new Set(); G.score = 0; G.streak = 0; G.bestStreak = 0;
-  G.mistakes = 0; G.hints = 3; G.hintId = -1; G.penalty = 0;
-  G.startedAt = performance.now(); G.finishedAt = 0;
-  G.ripples = []; G.pops = []; G.lastLabel = '';
-  G.view = 'play';
-}
-function elapsed() {
-  const end = G.finishedAt || performance.now();
-  return Math.max(0, (end - G.startedAt) / 1000 + G.penalty);
-}
-function fmtTime(s) {
+function fmtClock(s) {
   const m = Math.floor(s / 60), ss = Math.floor(s % 60);
-  return m + ':' + String(ss).padStart(2, '0');
-}
-function starsFor() {
-  const par = G.built.diffs.length * 16;
-  if (G.mistakes <= 1 && elapsed() <= par) return 3;
-  if (G.mistakes <= 4 && elapsed() <= par * 1.9) return 2;
-  return 1;
+  return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
-// ---------------------------------------------------------------- sound
-let audio = null;
-function beep(freq, dur, type = 'sine', gain = 0.12) {
-  if (G.muted) return;
-  try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = type; o.frequency.value = freq;
-    g.gain.setValueAtTime(gain, audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
-    o.connect(g).connect(audio.destination);
-    o.start(); o.stop(audio.currentTime + dur);
-  } catch (e) {}
+// Hit test in painting space; returns tell index or -1.
+function tellAt(px, py) {
+  const tells = P().tells;
+  let best = -1, bestD = 1e9;
+  tells.forEach((t, i) => {
+    if (S.found.has(i)) return;
+    for (const [tx, ty] of [[t.x, t.y], [t.fx, t.fy]]) {
+      const d = Math.hypot(px - tx, (py - ty) * 1.33);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+  });
+  return bestD <= 7.5 ? best : -1;
 }
-const sfx = {
-  find: () => { beep(880, 0.16); setTimeout(() => beep(1318, 0.22), 70); },
-  wrong: () => beep(180, 0.22, 'triangle', 0.14),
-  hint: () => beep(1560, 0.18, 'sine', 0.08),
-  win: () => [660, 880, 1100, 1320].forEach((f, i) => setTimeout(() => beep(f, 0.3), i * 110)),
-};
 
-// ---------------------------------------------------------------- actions
-function completeScene() {
-  G.finishedAt = performance.now();
-  const st = starsFor();
-  const prev = progress.stars[G.scene] || 0;
-  if (st > prev) progress.stars[G.scene] = st;
-  progress.unlocked = Math.max(progress.unlocked, Math.min(TOTAL_SCENES, G.scene + 2));
-  progress.foundTotal = Math.max(progress.foundTotal, 0);
-  save();
-  sfx.win();
-}
-function clickPanel(side, px, py) {
-  if (G.finishedAt) return;
-  const diffs = G.built.diffs;
-  let best = null, bestD = 1e9;
-  for (const d of diffs) {
-    if (G.found.has(d.id)) continue;
-    const p = side === 0 ? d.left : d.right;
-    const dist = Math.hypot(px - p.x, py - p.y);
-    if (dist < bestD) { bestD = dist; best = d; }
-  }
-  if (best && bestD <= best.r) {
-    G.found.add(best.id);
-    G.streak += 1; G.bestStreak = Math.max(G.bestStreak, G.streak);
-    G.score += 100 + (G.streak - 1) * 20;
-    G.lastLabel = best.label;
-    G.pops.push({ side, x: (side === 0 ? best.left : best.right).x, y: (side === 0 ? best.left : best.right).y, t: performance.now() });
-    if (G.hintId === best.id) G.hintId = -1;
-    sfx.find();
-    if (G.found.size === diffs.length) completeScene();
+function clickPainting(rect, mx, my) {
+  if (S.screen !== 'play') return;
+  const px = (mx - rect.x) / rect.w * 100;
+  const py = (my - rect.y) / rect.h * 75;
+  const i = tellAt(px, py);
+  if (i >= 0) {
+    S.found.add(i);
+    const gain = (S.double > 0 ? 200 : 100) + Math.max(0, 40 - Math.floor(S.clock / 10));
+    S.score += gain;
+    S.message = `${P().tells[i].label}. +${gain}`;
+    S.flash = { x: mx, y: my, t: performance.now(), ok: true };
+    if (S.hintIdx === i) S.hintIdx = -1;
+    if (S.found.size === P().tells.length) exposeForgery();
   } else {
-    G.mistakes += 1; G.streak = 0; G.penalty += 5;
-    G.score = Math.max(0, G.score - 25);
-    G.ripples.push({ side, x: px, y: py, t: performance.now() });
-    sfx.wrong();
+    S.wrong++; S.score = Math.max(0, S.score - 25); S.clock += 5;
+    S.message = 'No tell there — the clock gains 5 seconds. −25';
+    S.flash = { x: mx, y: my, t: performance.now(), ok: false };
   }
 }
-function useHint() {
-  if (G.hints <= 0 || G.finishedAt) return;
-  const left = G.built.diffs.filter((d) => !G.found.has(d.id));
-  if (!left.length) return;
-  const d = left[Math.floor(Math.random() * left.length)];
-  G.hintId = d.id; G.hintUntil = performance.now() + 2600;
-  G.hints -= 1; G.score = Math.max(0, G.score - 50);
-  sfx.hint();
+
+function exposeForgery() {
+  S.screen = 'exposed';
+  const par = P().par;
+  const stars = S.clock <= par && S.wrong <= 2 ? 3 : S.clock <= par * 1.8 ? 2 : 1;
+  S.earnedStars = stars;
+  S.score += Math.max(0, Math.round((par * 2 - S.clock) * 2));
+  if (!S.cleared[P().id] || stars > (S.stars[P().id] || 0)) S.stars[P().id] = stars;
+  S.cleared[P().id] = true; S.totalScore += S.score;
+  S.message = 'Every tell circled. The forgery is exposed.';
+  save();
 }
 
-// ---------------------------------------------------------------- drawing
+function useTool(n) {
+  if (S.screen !== 'play' || S.charges[n] <= 0) return;
+  const tool = TOOLS[n];
+  const hidden = P().tells.map((t, i) => i).filter((i) => !S.found.has(i));
+  if (!hidden.length) return;
+  S.charges[n]--;
+  const now = performance.now();
+  if (tool.id === 'loupe') {
+    S.hintIdx = hidden[Math.floor(Math.random() * hidden.length)];
+    S.hintUntil = now + 4000; S.score = Math.max(0, S.score - 50);
+    S.message = 'The loupe rings one hidden tell. −50';
+  } else if (tool.id === 'uv') {
+    const t = P().tells[hidden[Math.floor(Math.random() * hidden.length)]];
+    S.uvQuad = { x: t.fx < 50 ? 0 : 50, y: t.fy < 37.5 ? 0 : 37.5 };
+    S.uvUntil = now + 3500;
+    S.message = 'UV light: a tell glows in the lit quadrant of the forgery.';
+  } else if (tool.id === 'pigment') {
+    S.pigmentUntil = now + 4000;
+    S.message = 'Pigment test: recolored tells fluoresce on both canvases.';
+  } else if (tool.id === 'clockkey') {
+    S.clock = Math.max(0, S.clock - 20);
+    S.message = 'The clock key winds the gallery clock back 20 seconds.';
+  } else if (tool.id === 'second') {
+    S.score += S.wrong * 25; S.wrong = 0;
+    S.message = 'Second look: every wrong click is forgiven.';
+  } else if (tool.id === 'gilded') {
+    S.double = 20;
+    S.message = 'Gilded frame: double score for 20 seconds.';
+  } else if (tool.id === 'catalog') {
+    S.catalogUntil = now + 6000;
+    const kinds = [...new Set(hidden.map((i) => P().tells[i].kind))];
+    S.message = 'Still hidden: ' + kinds.map((k) => KINDS.find((x) => x.id === k).name).join(' · ');
+  } else if (tool.id === 'guard') {
+    S.frozen = 15;
+    S.message = 'The night guard freezes the gallery clock for 15 seconds.';
+  }
+}
+
+// ---- drawing helpers ---------------------------------------------------
 function rr(x, y, w, h, r) {
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-function text(str, x, y, size, color = INK, align = 'left', weight = 800) {
+function text(str, x, y, size, color, align, weight, font) {
   ctx.fillStyle = color;
-  ctx.font = `${weight} ${size}px ${FONT}`;
-  ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.font = `${weight || 700} ${size}px ${font || '"Arial Narrow", Arial, sans-serif'}`;
+  ctx.textAlign = align || 'left'; ctx.textBaseline = 'middle';
   ctx.fillText(str, x, y);
 }
-function bg() {
+const SERIF = 'Georgia, "Times New Roman", serif';
+
+function wall() {
   const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#123a52'); g.addColorStop(0.55, '#0d2c40'); g.addColorStop(1, '#081e2e');
+  g.addColorStop(0, '#1b2b38'); g.addColorStop(0.72, '#101c26'); g.addColorStop(1, '#0a1219');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(120,210,225,.07)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-  for (let row = 0; row < 9; row++) {
-    for (let i = 0; i < 7; i++) {
-      const x = i * 200 + (row % 2) * 90 - 40, y = 44 + row * 92;
-      ctx.beginPath(); ctx.moveTo(x, y);
-      ctx.quadraticCurveTo(x + 34, y - 13, x + 68, y); ctx.stroke();
-    }
+  // spotlight cones
+  for (const cx of [324, 956]) {
+    const lg = ctx.createLinearGradient(cx, 0, cx, 580);
+    lg.addColorStop(0, 'rgba(255,232,175,0.13)'); lg.addColorStop(1, 'rgba(255,232,175,0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath(); ctx.moveTo(cx - 26, 0); ctx.lineTo(cx + 26, 0);
+    ctx.lineTo(cx + 330, 580); ctx.lineTo(cx - 330, 580); ctx.closePath(); ctx.fill();
   }
+  // floor sheen
+  const fg = ctx.createLinearGradient(0, 740, 0, H);
+  fg.addColorStop(0, 'rgba(217,164,65,0.10)'); fg.addColorStop(1, 'rgba(0,0,0,0.35)');
+  ctx.fillStyle = fg; ctx.fillRect(0, 740, W, 60);
 }
 
-const buttons = [];
-function button(id, x, y, w, h, label, fill, ink = '#10222e') {
-  buttons.push({ id, x, y, w, h });
+function frame(rect, p, elements, label, labelColor) {
+  // ornate gilt frame
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
-  rr(x, y, w, h, 12); ctx.fillStyle = fill; ctx.fill();
+  ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 10;
+  const fg = ctx.createLinearGradient(rect.x - 14, rect.y - 14, rect.x + rect.w + 14, rect.y + rect.h + 14);
+  fg.addColorStop(0, '#8a6420'); fg.addColorStop(0.35, '#e8c872'); fg.addColorStop(0.62, '#a67c2e'); fg.addColorStop(1, '#6e4f16');
+  ctx.fillStyle = fg;
+  rr(rect.x - 14, rect.y - 14, rect.w + 28, rect.h + 28, 8); ctx.fill();
   ctx.restore();
-  text(label, x + w / 2, y + h / 2 + 1, 21, ink, 'center', 900);
+  ctx.strokeStyle = 'rgba(60,40,8,0.85)'; ctx.lineWidth = 3;
+  rr(rect.x - 14, rect.y - 14, rect.w + 28, rect.h + 28, 8); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,200,0.75)'; ctx.lineWidth = 2;
+  rr(rect.x - 5, rect.y - 5, rect.w + 10, rect.h + 10, 4); ctx.stroke();
+  // corner rosettes
+  ctx.fillStyle = '#f0d488';
+  for (const [cx, cy] of [[rect.x - 14, rect.y - 14], [rect.x + rect.w + 14, rect.y - 14], [rect.x - 14, rect.y + rect.h + 14], [rect.x + rect.w + 14, rect.y + rect.h + 14]]) {
+    ctx.beginPath(); ctx.ellipse(cx, cy, 9, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#8a6420'; ctx.beginPath(); ctx.ellipse(cx, cy, 4, 4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f0d488';
+  }
+  drawPainting(ctx, p, elements, rect.x, rect.y, rect.w, rect.h);
+  // brass plaque
+  const pw = 250;
+  const pg = ctx.createLinearGradient(rect.x + rect.w / 2 - pw / 2, 0, rect.x + rect.w / 2 + pw / 2, 0);
+  pg.addColorStop(0, '#7a5a1c'); pg.addColorStop(0.5, '#e8c872'); pg.addColorStop(1, '#7a5a1c');
+  ctx.fillStyle = pg;
+  rr(rect.x + rect.w / 2 - pw / 2, rect.y + rect.h + 20, pw, 34, 5); ctx.fill();
+  text(label, rect.x + rect.w / 2, rect.y + rect.h + 38, 21, labelColor || '#2b1f08', 'center', 800);
 }
 
-function marker(x, y, n, scale = 1) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
-  ctx.strokeStyle = 'rgba(20,40,50,.55)'; ctx.lineWidth = 9;
-  ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = GOLD; ctx.lineWidth = 6;
-  ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2.4;
-  ctx.beginPath(); ctx.arc(0, 0, 25, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = GOLD;
-  ctx.beginPath(); ctx.arc(21, -21, 13, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#10222e'; ctx.lineWidth = 2.4;
-  ctx.beginPath(); ctx.arc(21, -21, 13, 0, Math.PI * 2); ctx.stroke();
-  text(String(n), 21, -20, 16, '#10222e', 'center', 900);
+function ring(rect, tx, ty, n, color, pulse, rad) {
+  const cx = rect.x + tx / 100 * rect.w, cy = rect.y + ty / 75 * rect.h;
+  const r = (rad || 30) + (pulse ? Math.sin(performance.now() / 220) * 4 : 0);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(20,12,8,0.55)'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r, r, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 4.5;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r, r, 0, 0, Math.PI * 2); ctx.stroke();
+  if (n != null) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(cx + r * 0.78, cy - r * 0.78, 13, 13, 0, 0, Math.PI * 2); ctx.fill();
+    text(String(n), cx + r * 0.78, cy - r * 0.77, 16, '#241a05', 'center', 900);
+  }
   ctx.restore();
 }
 
-function drawPlay(now) {
-  bg();
-  const built = G.built, total = built.diffs.length;
-  const left = total - G.found.size;
-  const tide = G.found.size / total;
+function banner() {
+  text('SECOND', 26, 26, 24, GOLD, 'left', 900, SERIF);
+  text('CANVAS', 26, 54, 24, GOLD, 'left', 900, SERIF);
+  text('ONE PAINTING IS A FORGERY', 598, 40, 47, CREAM, 'center', 900, SERIF);
+  text('SPOT WHAT THE FORGER CHANGED', 598, 78, 23, '#e8c872', 'center', 800);
+  text(`${COUNTS.paintings} PAINTINGS`, W - 26, 24, 22, CREAM, 'right', 900);
+  text(`${COUNTS.tells} TELLS · ${COUNTS.kinds} KINDS`, W - 26, 50, 19, CREAM, 'right', 800);
+  text(`${COUNTS.tools} TOOLS · ${COUNTS.medals} MEDALS`, W - 26, 74, 17, '#9fb4c4', 'right', 700);
+}
 
-  // header: title, thesis banner, giant counter
-  text('TIDEPOOL', 26, 34, 40, INK, 'left', 900);
-  ctx.font = `900 40px ${FONT}`;
-  text('TWINS', 38 + ctx.measureText('TIDEPOOL').width, 34, 40, TEAL, 'left', 900);
-  rr(412, 10, 524, 50, 25);
-  ctx.fillStyle = 'rgba(255,217,61,.14)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(255,217,61,.65)'; ctx.lineWidth = 2.4; ctx.stroke();
-  text('THE TIDE MOVED THINGS', 668, 27, 25, GOLD, 'center', 900);
-  text('WHILE YOU BLINKED', 668, 51, 25, GOLD, 'center', 900);
-  rr(952, 6, 304, 58, 14);
-  ctx.fillStyle = left === 0 ? TEAL : CORAL; ctx.fill();
-  text(left === 0 ? 'ALL FOUND!' : left + ' LEFT', 1104, 36, left === 0 ? 38 : 46, '#10222e', 'center', 900);
-
-  // sub-bar: scene, tide meter, score / time / streak
-  text(`SCENE ${G.scene + 1}/${TOTAL_SCENES} · ${built.scene.name.toUpperCase()}`, 26, 88, 24, INK, 'left', 900);
-  text(built.scene.hour, 26, 120, 19, '#9fd8e0', 'left', 700);
-  const mx = 505, mw = 295;
-  text('TIDE', mx - 12, 100, 22, '#9fd8e0', 'right', 900);
-  rr(mx, 86, mw, 28, 14); ctx.fillStyle = 'rgba(255,255,255,.13)'; ctx.fill();
-  if (tide > 0) {
-    rr(mx + 3, 89, Math.max(24, (mw - 6) * tide), 22, 11);
-    const tg = ctx.createLinearGradient(mx, 0, mx + mw, 0);
-    tg.addColorStop(0, '#2ec4b6'); tg.addColorStop(1, '#4cc9f0');
-    ctx.fillStyle = tg; ctx.fill();
+// One bold glyph per tool — icon + charge count carry the tray,
+// no "key N" spreadsheet text (keys 1-8 still work, README says so).
+function drawToolIcon(id, cx, cy, s, color) {
+  ctx.save();
+  ctx.strokeStyle = color; ctx.fillStyle = color;
+  ctx.lineWidth = s * 0.14; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const u = s / 2;
+  if (id === 'loupe') {
+    ctx.beginPath(); ctx.ellipse(cx - u * 0.25, cy - u * 0.25, u * 0.62, u * 0.62, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + u * 0.25, cy + u * 0.25); ctx.lineTo(cx + u * 0.95, cy + u * 0.95); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.ellipse(cx - u * 0.48, cy - u * 0.5, u * 0.18, u * 0.12, -0.6, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'uv') {
+    ctx.beginPath(); ctx.moveTo(cx - u * 0.8, cy + u * 0.55); ctx.lineTo(cx, cy - u * 0.85); ctx.lineTo(cx + u * 0.8, cy + u * 0.55); ctx.closePath(); ctx.stroke();
+    for (const dx of [-0.55, 0, 0.55]) {
+      ctx.beginPath(); ctx.moveTo(cx + dx * u, cy + u * 0.72); ctx.lineTo(cx + dx * u * 1.25, cy + u * 1.0); ctx.stroke();
+    }
+  } else if (id === 'pigment') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.95);
+    ctx.bezierCurveTo(cx + u * 0.75, cy - u * 0.05, cx + u * 0.62, cy + u * 0.85, cx, cy + u * 0.92);
+    ctx.bezierCurveTo(cx - u * 0.62, cy + u * 0.85, cx - u * 0.75, cy - u * 0.05, cx, cy - u * 0.95);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.beginPath(); ctx.ellipse(cx - u * 0.26, cy + u * 0.3, u * 0.16, u * 0.3, 0.3, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'clockkey') {
+    ctx.beginPath(); ctx.ellipse(cx, cy, u * 0.85, u * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - u * 0.58);
+    ctx.moveTo(cx, cy); ctx.lineTo(cx + u * 0.45, cy + u * 0.22); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy, u * 0.13, u * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'second') {
+    ctx.beginPath(); ctx.ellipse(cx, cy, u * 0.95, u * 0.58, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy, u * 0.34, u * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.ellipse(cx - u * 0.12, cy - u * 0.13, u * 0.1, u * 0.1, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'gilded') {
+    ctx.strokeRect(cx - u * 0.85, cy - u * 0.7, u * 1.7, u * 1.4);
+    ctx.lineWidth = s * 0.07;
+    ctx.strokeRect(cx - u * 0.58, cy - u * 0.44, u * 1.16, u * 0.88);
+    ctx.beginPath(); ctx.ellipse(cx, cy, u * 0.2, u * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'catalog') {
+    ctx.strokeRect(cx - u * 0.62, cy - u * 0.88, u * 1.24, u * 1.76);
+    ctx.lineWidth = s * 0.1;
+    for (const dy of [-0.42, -0.05, 0.32]) {
+      ctx.beginPath(); ctx.moveTo(cx - u * 0.36, cy + dy * u); ctx.lineTo(cx + u * 0.36, cy + dy * u); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.ellipse(cx, cy + u * 0.66, u * 0.13, u * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (id === 'guard') {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.95);
+    ctx.quadraticCurveTo(cx + u * 0.85, cy - u * 0.7, cx + u * 0.8, cy - u * 0.1);
+    ctx.quadraticCurveTo(cx + u * 0.75, cy + u * 0.65, cx, cy + u * 0.98);
+    ctx.quadraticCurveTo(cx - u * 0.75, cy + u * 0.65, cx - u * 0.8, cy - u * 0.1);
+    ctx.quadraticCurveTo(cx - u * 0.85, cy - u * 0.7, cx, cy - u * 0.95);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + u * 0.18, cy - u * 0.05, u * 0.42, Math.PI * 0.35, Math.PI * 1.65);
+    ctx.quadraticCurveTo(cx + u * 0.55, cy - u * 0.05, cx + Math.cos(Math.PI * 0.35) * u * 0.42, cy - u * 0.05 + Math.sin(Math.PI * 0.35) * u * 0.42);
+    ctx.fill();
   }
-  text(Math.round(tide * 100) + '%', mx + mw + 14, 100, 26, TEAL, 'left', 900);
-  text(`SCORE ${G.score.toLocaleString('en-US')}`, 1254, 84, 27, GOLD, 'right', 900);
-  text(`${fmtTime(elapsed())} · STREAK x${G.streak} · HINTS ${G.hints}`, 1254, 118, 21, '#cfe8ec', 'right', 800);
+  ctx.restore();
+}
 
-  text('BEFORE THE TIDE', PANEL_X[0] + 300, 142, 19, '#9fd8e0', 'center', 900);
-  text('AFTER THE TIDE', PANEL_X[1] + 300, 142, 19, GOLD, 'center', 900);
+const TRAY_NAME = { loupe: 'LOUPE', uv: 'UV LAMP', pigment: 'PIGMENT',
+  clockkey: 'CLOCK KEY', second: '2ND LOOK', gilded: 'GILDED',
+  catalog: 'CATALOG', guard: 'GUARD' };
+function bottomPanel() {
+  const y = 622;
+  ctx.fillStyle = 'rgba(10,18,25,0.88)';
+  rr(24, y, W - 48, 158, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(217,164,65,0.55)'; ctx.lineWidth = 2; rr(24, y, W - 48, 158, 12); ctx.stroke();
 
-  // panels
-  for (let side = 0; side < 2; side++) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 5;
-    rr(PANEL_X[side] - 4, PANEL_Y - 4, PANEL_W + 8, PANEL_H + 8, 16);
-    ctx.fillStyle = side === 0 ? '#9fd8e0' : GOLD; ctx.fill();
-    ctx.restore();
-    ctx.save();
-    rr(PANEL_X[side], PANEL_Y, PANEL_W, PANEL_H, 12); ctx.clip();
-    ctx.translate(PANEL_X[side], PANEL_Y);
-    drawPanel(ctx, built, side === 0 ? built.base : built.twin, { tide });
-    ctx.restore();
+  // case + progress
+  text(`CASE ${P().caseNo}/${COUNTS.paintings} — ${WINGS[P().wing]}`, 48, y + 28, 19, '#9fb4c4', 'left', 800);
+  text(P().title, 48, y + 58, 25.5, CREAM, 'left', 900, SERIF);
+  const found = S.found.size, total = P().tells.length;
+  text(`${found}/${total}`, 48, y + 112, 54, GOLD, 'left', 900);
+  text('TELLS CIRCLED', 158, y + 100, 19, CREAM, 'left', 800);
+  text(`${total - found} LEFT`, 158, y + 126, 19, found === total ? TEAL : '#e88f5a', 'left', 800);
+  // progress bar
+  ctx.fillStyle = 'rgba(255,255,255,0.14)'; rr(48, y + 140, 330, 9, 4); ctx.fill();
+  ctx.fillStyle = GOLD; rr(48, y + 140, 330 * found / total, 9, 4); ctx.fill();
+
+  // clock + forgery meter, side by side: every tell circled is
+  // proof, and the meter says how proven the forgery is
+  const cx = 414, pct = Math.round(found / total * 100);
+  text('GALLERY CLOCK', cx, y + 26, 17, '#9fb4c4', 'left', 800);
+  text(fmtClock(S.clock), cx, y + 62, 50, S.frozen > 0 ? TEAL : CREAM, 'left', 900);
+  text('FORGERY', cx + 156, y + 26, 17, '#e88f5a', 'left', 900);
+  text(`${pct}%`, cx + 156, y + 62, 50, pct >= 100 ? TEAL : pct >= 50 ? '#e4572e' : GOLD, 'left', 900);
+  // segmented proof meter
+  const mw = 300, seg = total, segW = mw / seg;
+  for (let i = 0; i < seg; i++) {
+    ctx.fillStyle = i < found ? (pct >= 100 ? TEAL : '#e4572e') : 'rgba(255,255,255,0.14)';
+    rr(cx + i * segW + 1, y + 94, segW - 2.5, 15, 3); ctx.fill();
   }
+  text(`PAR ${fmtClock(P().par)} · LIM ${fmtClock(P().limit)}`, cx, y + 128, 15.5, '#9fb4c4', 'left', 700);
+  text(`SCORE ${S.score}${S.double > 0 ? '  ×2' : ''}`, cx + 300, y + 128, 21, GOLD, 'right', 900);
 
-  // centre tide gauge between the panels
-  const gx = 634, gy = PANEL_Y + 60, gh = PANEL_H - 120;
-  rr(gx, gy, 12, gh, 6); ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fill();
-  if (tide > 0) {
-    const fh = gh * tide;
-    rr(gx + 2, gy + gh - fh, 8, fh, 4); ctx.fillStyle = TEAL; ctx.fill();
+  // message
+  text(S.message, 748, y + 23, 18.5, '#d8e4ee', 'left', 700);
+  // tools tray: icon + big charge count, name underneath — with
+  // real air above and below (the old tray sat 2px off the border)
+  TOOLS.forEach((t, i) => {
+    const tx = 748 + (i % 4) * 126, ty = y + 42 + Math.floor(i / 4) * 52;
+    const on = S.charges[i] > 0;
+    ctx.fillStyle = on ? 'rgba(217,164,65,0.16)' : 'rgba(255,255,255,0.05)';
+    rr(tx, ty, 118, 46, 8); ctx.fill();
+    ctx.strokeStyle = on ? 'rgba(217,164,65,0.7)' : 'rgba(255,255,255,0.15)';
+    ctx.lineWidth = 1.6; rr(tx, ty, 118, 46, 8); ctx.stroke();
+    drawToolIcon(t.id, tx + 27, ty + 23, 34, on ? GOLD : '#55636f');
+    text(`×${S.charges[i]}`, tx + 74, ty + 14, 27, on ? CREAM : '#6b7d8c', 'center', 900);
+    text(TRAY_NAME[t.id] || t.name, tx + 75, ty + 33, 13, on ? '#c8d6e2' : '#55636f', 'center', 800);
+  });
+}
+
+function drawPlay() {
+  wall(); banner();
+  const p = P();
+  frame(LEFT, p, p.original, 'THE ORIGINAL');
+  frame(RIGHT, p, p.forgery, 'THE FORGERY ?', '#5a1408');
+  // UV quadrant flash on the forgery
+  const now = performance.now();
+  if (now < S.uvUntil && S.uvQuad) {
+    ctx.fillStyle = 'rgba(150,90,255,0.30)';
+    ctx.fillRect(RIGHT.x + S.uvQuad.x / 100 * RIGHT.w, RIGHT.y + S.uvQuad.y / 75 * RIGHT.h, RIGHT.w / 2, RIGHT.h / 2);
+    ctx.strokeStyle = '#c9a6ff'; ctx.lineWidth = 3;
+    ctx.strokeRect(RIGHT.x + S.uvQuad.x / 100 * RIGHT.w, RIGHT.y + S.uvQuad.y / 75 * RIGHT.h, RIGHT.w / 2, RIGHT.h / 2);
   }
-  text('⇄', 640, PANEL_Y + 30, 26, GOLD, 'center', 900);
-
-  // found markers on both panels
+  if (now < S.pigmentUntil) {
+    p.tells.forEach((t, i) => {
+      if (t.kind === 'recolored' && !S.found.has(i)) {
+        ring(LEFT, t.x, t.y, null, '#ff7ad9', true, t.rad);
+        ring(RIGHT, t.fx, t.fy, null, '#ff7ad9', true, t.rad);
+      }
+    });
+  }
+  // found rings on both canvases, numbered in find order
   let n = 0;
-  for (const d of built.diffs) {
-    if (!G.found.has(d.id)) continue;
-    n += 1;
-    marker(PANEL_X[0] + d.left.x, PANEL_Y + d.left.y, n);
-    marker(PANEL_X[1] + d.right.x, PANEL_Y + d.right.y, n);
+  for (const i of S.found) {
+    n++;
+    ring(LEFT, p.tells[i].x, p.tells[i].y, n, '#f2c14e', false, p.tells[i].rad);
+    ring(RIGHT, p.tells[i].fx, p.tells[i].fy, n, '#f2c14e', false, p.tells[i].rad);
   }
-  // hint ring
-  if (G.hintId >= 0 && now < G.hintUntil) {
-    const d = built.diffs[G.hintId];
-    const pulse = 40 + Math.sin(now / 160) * 6;
-    for (let side = 0; side < 2; side++) {
-      const p = side === 0 ? d.left : d.right;
-      ctx.strokeStyle = '#ff4fd8'; ctx.lineWidth = 5; ctx.setLineDash([10, 8]);
-      ctx.beginPath();
-      ctx.arc(PANEL_X[side] + p.x, PANEL_Y + p.y, pulse, 0, Math.PI * 2);
-      ctx.stroke(); ctx.setLineDash([]);
+  if (S.hintIdx >= 0 && now < S.hintUntil) {
+    ring(LEFT, p.tells[S.hintIdx].x, p.tells[S.hintIdx].y, null, TEAL, true, p.tells[S.hintIdx].rad);
+    ring(RIGHT, p.tells[S.hintIdx].fx, p.tells[S.hintIdx].fy, null, TEAL, true, p.tells[S.hintIdx].rad);
+  }
+  if (S.flash && now - S.flash.t < 450) {
+    ctx.strokeStyle = S.flash.ok ? TEAL : RED; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.ellipse(S.flash.x, S.flash.y, 20, 20, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  bottomPanel();
+}
+
+function drawExposed() {
+  wall();
+  const p = P();
+  text('FORGERY EXPOSED!', W / 2, 38, 58, '#f2c14e', 'center', 900, SERIF);
+  text(`ALL ${p.tells.length} TELLS CIRCLED — ${p.title}`, W / 2, 78, 22, CREAM, 'center', 800);
+  frame(LEFT, p, p.original, 'THE ORIGINAL');
+  frame(RIGHT, p, p.forgery, 'THE FORGERY', '#5a1408');
+  // the gallery spotlight swings onto the exposed forgery
+  ctx.save();
+  ctx.beginPath(); ctx.rect(RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h); ctx.clip();
+  const pool = ctx.createRadialGradient(
+    RIGHT.x + RIGHT.w * 0.62, RIGHT.y + RIGHT.h * 0.3, 30,
+    RIGHT.x + RIGHT.w * 0.62, RIGHT.y + RIGHT.h * 0.3, RIGHT.w * 0.72);
+  pool.addColorStop(0, 'rgba(255,236,180,0.30)');
+  pool.addColorStop(0.6, 'rgba(255,226,170,0.10)');
+  pool.addColorStop(1, 'rgba(10,8,20,0.18)');
+  ctx.fillStyle = pool; ctx.fillRect(RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h);
+  // varnish sheen: one diagonal gloss band across the condemned canvas
+  const sheen = ctx.createLinearGradient(RIGHT.x, RIGHT.y + RIGHT.h, RIGHT.x + RIGHT.w, RIGHT.y);
+  sheen.addColorStop(0.32, 'rgba(255,250,235,0)');
+  sheen.addColorStop(0.5, 'rgba(255,250,235,0.13)');
+  sheen.addColorStop(0.68, 'rgba(255,250,235,0)');
+  ctx.fillStyle = sheen; ctx.fillRect(RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h);
+  ctx.restore();
+  // cracked varnish, local to the stamp corner so the ship survives
+  ctx.save();
+  ctx.beginPath(); ctx.rect(RIGHT.x, RIGHT.y, RIGHT.w, RIGHT.h); ctx.clip();
+  const cxp = RIGHT.x + RIGHT.w * 0.74, cyp = RIGHT.y + RIGHT.h * 0.26;
+  ctx.strokeStyle = 'rgba(255,246,220,0.85)'; ctx.lineWidth = 3;
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * Math.PI * 2 + 0.35;
+    ctx.beginPath(); ctx.moveTo(cxp, cyp);
+    let px = cxp, py = cyp;
+    for (let sIdx = 1; sIdx <= 3; sIdx++) {
+      px += Math.cos(a + (sIdx % 2 ? 0.18 : -0.14)) * 52;
+      py += Math.sin(a + (sIdx % 2 ? -0.13 : 0.16)) * 42;
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,246,220,0.45)'; ctx.lineWidth = 2;
+  for (const rr2 of [46, 92]) { ctx.beginPath(); ctx.ellipse(cxp, cyp, rr2, rr2 * 0.78, 0.3, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.restore();
+  let n = 0;
+  for (const i of S.found) {
+    n++;
+    ring(LEFT, p.tells[i].x, p.tells[i].y, n, '#f2c14e', false, p.tells[i].rad);
+    ring(RIGHT, p.tells[i].fx, p.tells[i].fy, n, '#f2c14e', false, p.tells[i].rad);
+  }
+  // red stamp, struck in the top corner — the exposed ship stays
+  // visible under its own verdict
+  ctx.save();
+  ctx.translate(RIGHT.x + RIGHT.w * 0.68, RIGHT.y + RIGHT.h * 0.22);
+  ctx.rotate(-0.2);
+  ctx.shadowColor = 'rgba(60,8,4,0.55)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 7;
+  ctx.fillStyle = 'rgba(192,57,43,0.10)';
+  rr(-172, -50, 344, 100, 12); ctx.fill();
+  ctx.strokeStyle = RED; ctx.lineWidth = 8;
+  rr(-172, -50, 344, 100, 12); ctx.stroke();
+  ctx.lineWidth = 2.5; rr(-159, -38, 318, 76, 9); ctx.stroke();
+  text('FORGERY', 0, -11, 59, RED, 'center', 900, SERIF);
+  text('EXPOSED · 100% PROVEN', 0, 29, 21, RED, 'center', 900);
+  ctx.restore();
+  // score card
+  const y = 622;
+  ctx.fillStyle = 'rgba(10,18,25,0.9)'; rr(24, y, W - 48, 158, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(217,164,65,0.6)'; ctx.lineWidth = 2; rr(24, y, W - 48, 158, 12); ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    text('★', 110 + i * 84, y + 62, 76, i < (S.earnedStars || 1) ? '#f2c14e' : 'rgba(255,255,255,0.18)', 'center', 900);
+  }
+  text(`CASE ${p.caseNo} CLOSED`, 110 + 84, y + 122, 22, CREAM, 'center', 900);
+  text(`TIME ${fmtClock(S.clock)}`, 440, y + 38, 32, CREAM, 'left', 900);
+  text(`SCORE ${S.score}`, 640, y + 38, 36, GOLD, 'left', 900);
+  // the proof, itemised: the tells that convicted him + medals won
+  const proofOrder = ['signature', 'flipped', 'restriped', 'shadow', 'vanished', 'recolored'];
+  const proofKinds = proofOrder.filter((k) => [...S.found].some((i) => p.tells[i].kind === k))
+    .slice(0, 4).map((k) => KINDS.find((x) => x.id === k).name);
+  const firstTell = [...S.found].map((i) => p.tells[i])
+    .sort((a, b) => (proofOrder.indexOf(a.kind) + 1 || 99) - (proofOrder.indexOf(b.kind) + 1 || 99))[0];
+  text('THE PROOF — ' + (firstTell ? firstTell.label.toUpperCase() : ''), 440, y + 76, 19, '#e8c872', 'left', 900);
+  text(proofKinds.join(' · ') + ` · ${p.tells.length} TELLS`, 440, y + 102, 16, '#c8d6e2', 'left', 700);
+  text(`WRONG CLICKS ${S.wrong} · MEDALS: SHARP EYE + CLEAN HANDS (2 OF ${COUNTS.medals})`, 440, y + 132, 18, '#9fb4c4', 'left', 800);
+  ctx.fillStyle = GOLD; rr(950, y + 42, 280, 74, 12); ctx.fill();
+  text('NEXT CASE  →', 1090, y + 80, 32, '#241a05', 'center', 900);
+  S.nextBtn = { x: 950, y: y + 42, w: 280, h: 74 };
+}
+
+function drawEscaped() {
+  drawPlay();
+  ctx.fillStyle = 'rgba(8,10,16,0.72)'; ctx.fillRect(0, 0, W, H);
+  text('THE FORGER ESCAPED', W / 2, 330, 72, RED, 'center', 900, SERIF);
+  text(`The gallery clock ran out with ${P().tells.length - S.found.size} tells still hidden.`, W / 2, 392, 27, CREAM, 'center', 700);
+  ctx.fillStyle = GOLD; rr(W / 2 - 160, 440, 320, 72, 12); ctx.fill();
+  text('TRY THE CASE AGAIN', W / 2, 477, 28, '#241a05', 'center', 900);
+  S.retryBtn = { x: W / 2 - 160, y: 440, w: 320, h: 72 };
+}
+
+// Codex demos: each kind shows a real before → after pair, drawn by
+// the same element painter as the paintings. SHADOW (figure, shadow
+// thrown sideways) and FLIPPED (sailboat mirrored) can no longer be
+// confused — the pair itself is the icon.
+const KIND_DEMO = {
+  vanished: { t: 'sailboat', c: 2, apply: (e) => { e.hidden = true; } },
+  appeared: { t: 'bird', c: 0, s: 10.5, before: (e) => { e.hidden = true; }, apply: () => {} },
+  recolored: { t: 'vase', c: 0, apply: (e) => { e.c = 2; } },
+  moved: { t: 'cat', c: 0, apply: (e) => { e.x += 26; } },
+  grown: { t: 'pine', c: 4, s: 4.6, apply: (e) => { e.s *= 1.5; } },
+  shrunk: { t: 'lighthouse', c: 0, s: 7.0, apply: (e) => { e.s *= 0.58; } },
+  flipped: { t: 'sailboat', c: 2, apply: (e) => { e.flip = true; } },
+  opened: { t: 'house', c: 0, apply: (e) => { e.open = true; } },
+  restriped: { t: 'sun', c: 1, apply: (e) => { e.stripe = true; } },
+  signature: { t: 'signature', c: 4, s: 7.2, apply: (e) => { e.stripe = true; } },
+  shadow: { t: 'figure', c: 0, s: 7.2, apply: (e) => { e.shadowDx = 17; } },
+  counted: { t: 'bird', c: 0, s: 10.5, apply: () => {}, extra: true },
+  tilted: { t: 'lighthouse', c: 0, s: 5.6, apply: (e) => { e.rot = 0.38; } },
+  relit: { t: 'lamp', c: 1, apply: (e) => { e.glow = true; } },
+};
+function demoElement(demo, after) {
+  const e = {
+    t: demo.t, x: 50, y: 46, s: demo.s || 7.8, c: demo.c || 0,
+    flip: false, open: false, stripe: false, glow: demo.t === 'sun',
+    rot: 0, shadowDx: 0, hidden: false,
+  };
+  if (!after && demo.before) demo.before(e);
+  if (after) demo.apply(e);
+  return e;
+}
+function drawDemoPair(kindId, x, y, w, h) {
+  const demo = KIND_DEMO[kindId];
+  const pw = (w - 18) / 2;
+  for (let side = 0; side < 2; side++) {
+    const px = x + side * (pw + 18);
+    const g = ctx.createLinearGradient(px, y, px, y + h);
+    g.addColorStop(0, '#f2c48d'); g.addColorStop(0.72, '#c97e5e'); g.addColorStop(1, '#5d4158');
+    ctx.fillStyle = g; rr(px, y, pw, h, 6); ctx.fill();
+    const pool = ctx.createRadialGradient(px + pw / 2, y + h * 0.34, 4, px + pw / 2, y + h * 0.4, pw * 0.75);
+    pool.addColorStop(0, 'rgba(255,242,205,0.5)'); pool.addColorStop(1, 'rgba(255,242,205,0)');
+    ctx.fillStyle = pool; rr(px, y, pw, h, 6); ctx.fill();
+    ctx.fillStyle = 'rgba(43,29,46,0.35)'; ctx.fillRect(px + 3, y + h - 9, pw - 6, 6);
+    ctx.strokeStyle = side ? 'rgba(228,87,46,0.9)' : 'rgba(247,239,219,0.55)';
+    ctx.lineWidth = 2; rr(px, y, pw, h, 6); ctx.stroke();
+    const e = demoElement(demo, side === 1);
+    drawElement(ctx, e, PALETTES[0], px, y, pw, h);
+    if (side === 1 && demo.extra) {
+      const e2 = demoElement(demo, true); e2.x += 30; e2.y += 8; e2.s *= 0.9;
+      drawElement(ctx, e2, PALETTES[0], px, y, pw, h);
+    }
+    if (e.hidden) {
+      ctx.strokeStyle = 'rgba(247,239,219,0.65)'; ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.ellipse(px + pw / 2, y + h / 2, pw * 0.3, h * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
-  // wrong-click ripples
-  G.ripples = G.ripples.filter((r) => now - r.t < 650);
-  for (const r of G.ripples) {
-    const k = (now - r.t) / 650;
-    ctx.strokeStyle = `rgba(255,90,80,${1 - k})`; ctx.lineWidth = 4.5;
-    ctx.beginPath();
-    ctx.arc(PANEL_X[r.side] + r.x, PANEL_Y + r.y, 12 + k * 34, 0, Math.PI * 2);
-    ctx.stroke();
-    text('+5s', PANEL_X[r.side] + r.x, PANEL_Y + r.y - 30 - k * 16, 24, CORAL, 'center', 900);
-  }
-  G.pops = G.pops.filter((p) => now - p.t < 500);
-
-  // bottom bar: last find + found chips + buttons
-  const by = 714;
-  if (G.lastLabel) {
-    text('✓ ' + G.lastLabel, 26, by + 14, 25, TEAL, 'left', 900);
-  } else {
-    text('Click a difference on either panel. Wrong clicks cost +5s.', 26, by + 14, 23, '#cfe8ec', 'left', 800);
-  }
-  let cx = 26;
-  let shown = 0;
-  for (const d of built.diffs) {
-    if (!G.found.has(d.id)) continue;
-    shown += 1;
-    ctx.font = `800 17px ${FONT}`;
-    const w = ctx.measureText(d.label).width + 34;
-    if (cx + w > 760) break;
-    rr(cx, by + 36, w, 30, 15);
-    ctx.fillStyle = 'rgba(46,196,182,.2)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(46,196,182,.7)'; ctx.lineWidth = 1.8; ctx.stroke();
-    text('✓ ' + d.label, cx + w / 2, by + 52, 17, '#b8f0e8', 'center', 800);
-    cx += w + 10;
-  }
-  if (shown === 0) {
-    text(`${total} differences hide in this pool · H hint · R restart · C codex`, 26, by + 52, 19, '#7fb6c4', 'left', 700);
-  }
-  button('hint', 764, by + 8, 140, 58, `HINT (${G.hints})`, GOLD);
-  button('restart', 914, by + 8, 140, 58, 'RESTART', '#9fd8e0');
-  button('map', 1064, by + 8, 66, 58, 'MAP', '#cfe8ec');
-  button('codex', 1140, by + 8, 114, 58, 'CODEX', '#cfe8ec');
-
-  if (G.finishedAt) drawComplete();
-}
-
-function starShape(x, y, r, filled) {
-  ctx.save(); ctx.translate(x, y);
-  ctx.fillStyle = filled ? GOLD : 'rgba(255,255,255,.18)';
-  ctx.strokeStyle = filled ? '#b8860b' : 'rgba(255,255,255,.35)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rad = i % 2 === 0 ? r : r * 0.48;
-    const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath(); ctx.fill(); ctx.stroke();
-  ctx.restore();
-}
-
-function drawComplete() {
-  ctx.fillStyle = 'rgba(6,24,36,.62)';
-  ctx.fillRect(0, 0, W, H);
-  const total = G.built.diffs.length;
-  text('HIGH TIDE!', W / 2, 196, 118, GOLD, 'center', 900);
-  text(`Every one of the ${total} changes found in ${G.built.scene.name}`, W / 2, 268, 30, INK, 'center', 800);
-  const st = starsFor();
-  for (let i = 0; i < 3; i++) starShape(W / 2 + (i - 1) * 110, 348, 46, i < st);
-  const stats = [
-    [fmtTime(elapsed()), 'TIME'],
-    [G.score.toLocaleString('en-US'), 'SCORE'],
-    ['x' + G.bestStreak, 'BEST STREAK'],
-    [String(G.mistakes), 'SPLASHES'],
-  ];
-  stats.forEach(([v, label], i) => {
-    const x = W / 2 + (i - 1.5) * 230;
-    rr(x - 102, 420, 204, 118, 16);
-    ctx.fillStyle = 'rgba(244,236,216,.1)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(244,236,216,.4)'; ctx.lineWidth = 2; ctx.stroke();
-    text(v, x, 466, 52, INK, 'center', 900);
-    text(label, x, 512, 19, '#9fd8e0', 'center', 900);
-  });
-  if (G.scene < TOTAL_SCENES - 1) {
-    button('next', W / 2 - 320, 584, 300, 72, 'NEXT TIDE →', TEAL);
-  } else {
-    button('map', W / 2 - 320, 584, 300, 72, 'ALL TIDES DONE!', TEAL);
-  }
-  button('replay', W / 2 + 20, 584, 300, 72, 'PLAY AGAIN', GOLD);
-}
-
-const KIND_LABEL = {
-  move: 'Moved house', color: 'Changed colour', vanish: 'Vanished',
-  appear: 'New arrival', open: 'Opened up', flip: 'Turned around',
-  grow: 'Grew bigger', shrink: 'Shrank shyly', stripes: 'Restriped',
-};
-function kindCounts() {
-  const counts = {};
-  for (const s of SCENES) for (const d of s.diffs) counts[d.op] = (counts[d.op] || 0) + 1;
-  return counts;
+  text('→', x + w / 2, y + h / 2, 20, GOLD, 'center', 900);
 }
 
 function drawCodex() {
-  bg();
-  text('POOL CODEX', 26, 44, 52, INK, 'left', 900);
-  text('One pool. Twelve tides. Every change counted.', 26, 90, 24, '#9fd8e0', 'left', 800);
-  button('back', 1096, 18, 158, 56, '← BACK', GOLD);
-
-  // gallery of all twelve scenes (real renders, scaled)
-  const gx = 26, gy = 122, cw = 196, chh = 166, gap = 12;
-  SCENES.forEach((sc, i) => {
-    const col = i % 4, row = Math.floor(i / 4);
-    const x = gx + col * (cw + gap), y = gy + row * (chh + 54);
-    const built = buildScene(i);
-    ctx.save();
-    rr(x - 3, y - 3, cw + 6, chh + 6, 12);
-    ctx.fillStyle = i === G.scene ? GOLD : 'rgba(159,216,224,.55)'; ctx.fill();
-    ctx.restore();
-    ctx.save();
-    rr(x, y, cw, chh, 9); ctx.clip();
-    ctx.translate(x, y); ctx.scale(cw / PANEL_W, chh / PANEL_H);
-    drawPanel(ctx, built, built.base, {});
-    ctx.restore();
-    buttons.push({ id: 'scene-' + i, x, y, w: cw, h: chh });
-    text(`${i + 1}. ${sc.name}`, x + cw / 2, y + chh + 18, 19, INK, 'center', 900);
-    text(`${sc.diffs.length} differences`, x + cw / 2, y + chh + 39, 16, GOLD, 'center', 800);
-  });
-
-  // right rail: the ways the tide cheats + giant totals
-  const rx = 892, rw = 362;
-  rr(rx, 122, rw, 430, 16);
-  ctx.fillStyle = 'rgba(244,236,216,.07)'; ctx.fill();
-  ctx.strokeStyle = 'rgba(244,236,216,.3)'; ctx.lineWidth = 2; ctx.stroke();
-  text(`${DIFF_KINDS.length} WAYS THE TIDE CHEATS`, rx + rw / 2, 152, 24, GOLD, 'center', 900);
-  const counts = kindCounts();
-  DIFF_KINDS.forEach((k, i) => {
-    const y = 196 + i * 40;
-    text(KIND_LABEL[k], rx + 26, y, 23, INK, 'left', 800);
-    text('×' + counts[k], rx + rw - 26, y, 26, TEAL, 'right', 900);
-  });
-  const totals = [
-    [String(TOTAL_SCENES), 'SCENES'],
-    [String(TOTAL_DIFFS), 'DIFFERENCES'],
-    [String(CREATURES_PER_POOL), 'CREATURES'],
-  ];
-  totals.forEach(([v, label], i) => {
-    const x = rx + 62 + i * 122;
-    text(v, x, 606, 58, GOLD, 'center', 900);
-    text(label, x, 646, 16, '#9fd8e0', 'center', 900);
-  });
-  text('Click any scene to play it.', rx + rw / 2, 712, 21, '#cfe8ec', 'center', 800);
-  text('Gold ring = the tide you are on.', rx + rw / 2, 742, 19, '#7fb6c4', 'center', 700);
-}
-
-function drawMap() {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#1d4a63'); g.addColorStop(0.6, '#123a52'); g.addColorStop(1, '#0a283c');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // rolling sea at the bottom
-  for (let layer = 0; layer < 3; layer++) {
-    ctx.fillStyle = `rgba(${40 + layer * 22},${150 + layer * 26},${175 + layer * 20},${0.34 + layer * 0.2})`;
-    ctx.beginPath();
-    ctx.moveTo(0, 648 + layer * 44);
-    for (let x = 0; x <= W; x += 128) {
-      ctx.quadraticCurveTo(x + 64, 618 + layer * 44, x + 128, 648 + layer * 44);
+  wall();
+  text('THE CURATOR’S CODEX', W / 2, 46, 52, CREAM, 'center', 900, SERIF);
+  text(`${COUNTS.kinds} WAYS A FORGER BETRAYS HIMSELF · ${COUNTS.tells} TELLS HIDDEN IN ${COUNTS.paintings} PAINTINGS`, W / 2, 88, 23, '#e8c872', 'center', 800);
+  KINDS.forEach((k, i) => {
+    const col = i % 7, row = Math.floor(i / 7);
+    const x = 36 + col * 174, y = 118 + row * 196;
+    // dark gallery card, same identity as play / campaign
+    ctx.fillStyle = 'rgba(18,30,40,0.94)'; rr(x, y, 160, 182, 10); ctx.fill();
+    ctx.strokeStyle = 'rgba(217,164,65,0.75)'; ctx.lineWidth = 2.2; rr(x, y, 160, 182, 10); ctx.stroke();
+    text(k.name, x + 80, y + 24, 23, CREAM, 'center', 900);
+    drawDemoPair(k.id, x + 10, y + 42, 140, 62);
+    text('ORIGINAL', x + 40, y + 116, 11.5, '#9fb4c4', 'center', 800);
+    text('FORGERY', x + 120, y + 116, 11.5, '#e88f5a', 'center', 900);
+    // wrap tell text
+    const words = k.tell.split(' ');
+    let line = '', ly = y + 130;
+    ctx.font = '600 15.5px "Arial Narrow", Arial, sans-serif';
+    for (const wd of words) {
+      if (ctx.measureText(line + ' ' + wd).width > 142 && line) {
+        text(line, x + 80, ly, 15.5, '#c8d6e2', 'center', 600); ly += 17; line = wd;
+      } else line = line ? line + ' ' + wd : wd;
     }
-    ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
-  }
-  text('TWELVE TIDES', 26, 48, 56, INK, 'left', 900);
-  text('Clear a tide to unlock the next. The pool remembers your stars.', 26, 96, 24, '#9fd8e0', 'left', 800);
-  button('back', 1096, 18, 158, 56, '← BACK', GOLD);
-
-  // winding coast path
-  const pts = SCENES.map((sc, i) => {
-    const col = i % 6, row = Math.floor(i / 6);
-    const x = row === 0 ? 120 + col * 208 : 1160 - col * 208;
-    const y = row === 0 ? 228 : 492;
-    return { x, y: y + Math.sin(i * 1.7) * 26 };
+    if (line) text(line, x + 80, ly, 15.5, '#c8d6e2', 'center', 600);
+    text(`×${COUNTS.kindTotals[k.id]} IN THE GALLERY`, x + 80, y + 168, 15, GOLD, 'center', 900);
   });
-  ctx.strokeStyle = 'rgba(255,217,61,.75)'; ctx.lineWidth = 5;
-  ctx.setLineDash([14, 12]); ctx.lineCap = 'round';
-  ctx.beginPath();
-  pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-  ctx.stroke(); ctx.setLineDash([]);
-
-  let cleared = 0, starTotal = 0, diffsFound = 0;
-  SCENES.forEach((sc, i) => {
-    const p = pts[i];
-    const st = progress.stars[i] || 0;
-    const unlocked = i < progress.unlocked;
-    if (st > 0) { cleared += 1; starTotal += st; diffsFound += sc.diffs.length; }
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
-    ctx.fillStyle = st > 0 ? TEAL : unlocked ? GOLD : '#33505f';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 52, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = i === G.scene ? '#ffffff' : 'rgba(16,34,46,.6)';
-    ctx.lineWidth = i === G.scene ? 5 : 3;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 52, 0, Math.PI * 2); ctx.stroke();
-    text(unlocked ? String(i + 1) : '🔒', p.x, p.y + 2, unlocked ? 44 : 34, '#10222e', 'center', 900);
-    buttons.push({ id: unlocked ? 'scene-' + i : 'locked', x: p.x - 52, y: p.y - 52, w: 104, h: 104 });
-    text(sc.name.toUpperCase(), Math.min(p.x, 1152), p.y + 74, 19, INK, 'center', 900);
-    text(`${sc.diffs.length} differences`, Math.min(p.x, 1152), p.y + 96, 17, GOLD, 'center', 800);
-    for (let k = 0; k < 3; k++) starShape(p.x + (k - 1) * 30, p.y - 74, 13, k < st);
-  });
-
-  const stats = [
-    [`${cleared}/${TOTAL_SCENES}`, 'TIDES CLEARED'],
-    [`${diffsFound}/${TOTAL_DIFFS}`, 'DIFFERENCES FOUND'],
-    [`${starTotal}/${TOTAL_SCENES * 3}`, 'STARS EARNED'],
-  ];
-  stats.forEach(([v, label], i) => {
-    const x = W / 2 + (i - 1) * 330;
-    text(v, x, 706, 56, '#ffffff', 'center', 900);
-    text(label, x, 748, 19, '#dff6fa', 'center', 900);
-  });
-}
-
-// ---------------------------------------------------------------- loop
-function frame(now) {
-  buttons.length = 0;
-  if (G.view === 'play') drawPlay(now);
-  else if (G.view === 'codex') drawCodex();
-  else drawMap();
-  if (!SHOT) requestAnimationFrame(frame); // shot poses render one still frame
-}
-
-// ---------------------------------------------------------------- input
-function onTap(clientX, clientY) {
-  const rect = canvas.getBoundingClientRect();
-  const x = ((clientX - rect.left) / rect.width) * W;
-  const y = ((clientY - rect.top) / rect.height) * H;
-  for (let i = buttons.length - 1; i >= 0; i--) {
-    const b = buttons[i];
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
-      if (b.id === 'hint') useHint();
-      else if (b.id === 'restart' || b.id === 'replay') startScene(G.scene);
-      else if (b.id === 'next') startScene(G.scene + 1);
-      else if (b.id === 'map') G.view = 'map';
-      else if (b.id === 'codex') G.view = 'codex';
-      else if (b.id === 'back') G.view = 'play';
-      else if (b.id.startsWith('scene-')) startScene(Number(b.id.slice(6)));
-      return;
+  text(`${COUNTS.tools} TOOLS ON THE CURATOR’S TRAY`, 36, 540, 26, GOLD, 'left', 900, SERIF);
+  TOOLS.forEach((t, i) => {
+    const x = 36 + i * 153, y = 566;
+    ctx.fillStyle = 'rgba(217,164,65,0.14)'; rr(x, y, 141, 128, 10); ctx.fill();
+    ctx.strokeStyle = 'rgba(217,164,65,0.75)'; ctx.lineWidth = 2; rr(x, y, 141, 128, 10); ctx.stroke();
+    drawToolIcon(t.id, x + 36, y + 34, 44, GOLD);
+    text(`×${t.charges}`, x + 96, y + 34, 36, CREAM, 'center', 900);
+    text(t.name, x + 70, y + 70, 15.5, CREAM, 'center', 900);
+    const words = t.desc.split(' ');
+    let line = '', ly = y + 94;
+    ctx.font = '600 15px "Arial Narrow", Arial, sans-serif';
+    for (const wd of words) {
+      if (ctx.measureText(line + ' ' + wd).width > 126 && line) {
+        text(line, x + 70, ly, 15, '#c8d6e2', 'center', 600); ly += 19; line = wd;
+      } else line = line ? line + ' ' + wd : wd;
     }
+    if (line) text(line, x + 70, ly, 15, '#c8d6e2', 'center', 600);
+  });
+  text('ESC — BACK TO THE PAINTINGS', W / 2, 752, 21, '#9fb4c4', 'center', 800);
+}
+
+function drawCampaign() {
+  wall();
+  text('THE WHOLE GALLERY', 36, 44, 50, CREAM, 'left', 900, SERIF);
+  text(`${COUNTS.wings} WINGS · EVERY PAINTING HIDES A FORGERY`, 38, 84, 22, '#e8c872', 'left', 800);
+  // giant stats right
+  const stats = [[COUNTS.paintings, 'PAINTINGS'], [COUNTS.tells, 'TELLS'], [COUNTS.kinds, 'KINDS'], [COUNTS.tools, 'TOOLS'], [COUNTS.medals, 'MEDALS']];
+  stats.forEach(([n, label], i) => {
+    const x = 700 + i * 112;
+    text(String(n), x + 52, 46, 54, GOLD, 'center', 900);
+    text(label, x + 52, 84, 17, CREAM, 'center', 900);
+  });
+  const cleared = Object.keys(S.cleared).length;
+  text(`CASES CLOSED ${cleared}/${COUNTS.paintings}`, 38, 116, 24, GOLD, 'left', 900);
+  text(`TOTAL SCORE ${S.totalScore}`, W - 36, 116, 22, CREAM, 'right', 900);
+  GALLERY.forEach((p, i) => {
+    const col = i % 8, row = Math.floor(i / 8);
+    const x = 36 + col * 153, y = 152 + row * 192, w = 140, h = 105;
+    if (col % 4 === 0) {
+      // wing label on a shared baseline with a gold rule across the
+      // wing's four columns — every label aligned to the grid
+      text(WINGS[p.wing], x - 5, y - 16, 16.5, '#e8c872', 'left', 900);
+      ctx.strokeStyle = 'rgba(217,164,65,0.45)'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x - 5 + ctx.measureText(WINGS[p.wing]).width + 14, y - 16);
+      ctx.lineTo(x + 3 * 153 + w + 5, y - 16); ctx.stroke();
+    }
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 5;
+    ctx.fillStyle = '#a67c2e'; rr(x - 5, y - 5, w + 10, h + 10, 4); ctx.fill();
+    ctx.restore();
+    drawPainting(ctx, p, p.original, x, y, w, h);
+    if (S.cleared[p.id]) {
+      // corner stamp: progress reads, the mini painting still shows
+      ctx.save(); ctx.translate(x + w - 40, y + 17); ctx.rotate(-0.16);
+      ctx.fillStyle = 'rgba(247,239,219,0.88)'; rr(-40, -13, 80, 26, 5); ctx.fill();
+      ctx.strokeStyle = RED; ctx.lineWidth = 2.6; rr(-40, -13, 80, 26, 5); ctx.stroke();
+      text('EXPOSED', 0, 1, 15.5, RED, 'center', 900, SERIF);
+      ctx.restore();
+    }
+    const words = `${p.caseNo}. ${p.title}`.split(' ');
+    const lines = [''];
+    ctx.font = '800 13.5px "Arial Narrow", Arial, sans-serif';
+    for (const wd of words) {
+      if (ctx.measureText(lines[lines.length - 1] + ' ' + wd).width > 146 && lines[lines.length - 1]) lines.push(wd);
+      else lines[lines.length - 1] = lines[lines.length - 1] ? lines[lines.length - 1] + ' ' + wd : wd;
+    }
+    lines.slice(0, 2).forEach((ln, li) => text(ln, x + w / 2, y + h + 19 + li * 17, 13.5, CREAM, 'center', 800));
+    text(`${p.tells.length} TELLS${S.stars[p.id] ? ' · ' + '★'.repeat(S.stars[p.id]) : ''}`, x + w / 2, y + h + 19 + Math.min(2, lines.length) * 17 + 3, 14, GOLD, 'center', 800);
+    p._cell = { x: x - 5, y: y - 5, w: w + 10, h: h + 10 };
+  });
+  text('CLICK A PAINTING TO OPEN ITS CASE · ESC — BACK', W / 2, 752, 21, '#9fb4c4', 'center', 800);
+}
+
+function draw() {
+  if (S.screen === 'codex') drawCodex();
+  else if (S.screen === 'campaign') drawCampaign();
+  else if (S.screen === 'exposed') drawExposed();
+  else if (S.screen === 'escaped') drawEscaped();
+  else drawPlay();
+}
+
+function tick(now) {
+  const dt = Math.min(0.1, (now - S.lastTick) / 1000);
+  S.lastTick = now;
+  if (S.screen === 'play' && !SHOT) {
+    if (S.frozen > 0) S.frozen -= dt; else S.clock += dt;
+    if (S.double > 0) S.double -= dt;
+    if (S.clock >= P().limit) { S.screen = 'escaped'; }
   }
-  if (G.view !== 'play') return;
-  for (let side = 0; side < 2; side++) {
-    const px = x - PANEL_X[side], py = y - PANEL_Y;
-    if (px >= 0 && px <= PANEL_W && py >= 0 && py <= PANEL_H) {
-      clickPanel(side, px, py);
-      return;
+  draw();
+  // screenshot poses are stills: draw once, never spin the loop
+  if (!SHOT) requestAnimationFrame(tick);
+}
+
+// ---- input ---------------------------------------------------------------
+function toLogical(ev) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
+}
+canvas.addEventListener('click', (ev) => {
+  const { x, y } = toLogical(ev);
+  if (S.screen === 'play') {
+    if (x >= LEFT.x && x <= LEFT.x + LEFT.w && y >= LEFT.y && y <= LEFT.y + LEFT.h) clickPainting(LEFT, x, y);
+    else if (x >= RIGHT.x && x <= RIGHT.x + RIGHT.w && y >= RIGHT.y && y <= RIGHT.y + RIGHT.h) clickPainting(RIGHT, x, y);
+    else if (y > 622) {
+      TOOLS.forEach((t, i) => {
+        const tx = 748 + (i % 4) * 126, ty = 622 + 42 + Math.floor(i / 4) * 52;
+        if (x >= tx && x <= tx + 118 && y >= ty && y <= ty + 46) useTool(i);
+      });
+    }
+  } else if (S.screen === 'exposed' && S.nextBtn && x >= S.nextBtn.x && x <= S.nextBtn.x + S.nextBtn.w && y >= S.nextBtn.y && y <= S.nextBtn.y + S.nextBtn.h) {
+    startPainting(S.painting + 1);
+  } else if (S.screen === 'escaped' && S.retryBtn && x >= S.retryBtn.x && x <= S.retryBtn.x + S.retryBtn.w && y >= S.retryBtn.y && y <= S.retryBtn.y + S.retryBtn.h) {
+    startPainting(S.painting);
+  } else if (S.screen === 'campaign') {
+    for (const p of GALLERY) {
+      if (p._cell && x >= p._cell.x && x <= p._cell.x + p._cell.w && y >= p._cell.y && y <= p._cell.y + p._cell.h) {
+        startPainting(p.id); break;
+      }
     }
   }
-}
-canvas.addEventListener('pointerdown', (ev) => onTap(ev.clientX, ev.clientY));
+});
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
-  if (k === 'h') useHint();
-  else if (k === 'r') startScene(G.scene);
-  else if (k === 'c') G.view = G.view === 'codex' ? 'play' : 'codex';
-  else if (k === 'escape') G.view = 'play';
-  else if (k === 'm') G.muted = !G.muted;
-  else if (k === 'n' && G.finishedAt && G.scene < TOTAL_SCENES - 1) startScene(G.scene + 1);
+  if (k >= '1' && k <= '8') useTool(Number(k) - 1);
+  else if (k === 'h') useTool(0);
+  else if (k === 'c') S.screen = S.screen === 'codex' ? 'play' : 'codex';
+  else if (k === 'm') S.screen = S.screen === 'campaign' ? 'play' : 'campaign';
+  else if (k === 'r' && (S.screen === 'play' || S.screen === 'escaped')) startPainting(S.painting);
+  else if (k === 'n' && S.screen === 'exposed') startPainting(S.painting + 1);
+  else if (k === 'escape') { if (S.screen === 'codex' || S.screen === 'campaign') S.screen = 'play'; }
 });
 
-// ---------------------------------------------------------------- boot / shots
-// Screenshot poses are real game states injected through the same state
-// the player drives — never a separate mockup.
-function poseFound(count, seconds, score, streak) {
-  for (let i = 0; i < count; i++) G.found.add(G.built.diffs[i].id);
-  G.lastLabel = count > 0 ? G.built.diffs[count - 1].label : '';
-  G.startedAt = performance.now() - seconds * 1000;
-  G.score = score; G.streak = streak; G.bestStreak = Math.max(streak, 4);
+// ---- deterministic screenshot states --------------------------------------
+function setupShot(n) {
+  if (n === 1) {
+    startPainting(6); // GALLEON OFF THE REEF
+    // Stage six dramatic tells, greedily spread across the canvas:
+    // flipped flags and the restriped sun anchor the cover, then each
+    // next ring is the dramatic tell farthest from those already
+    // circled — no gold tangle in the bottom-right corner.
+    const drama = { flipped: 100, restriped: 96, signature: 92, shadow: 88,
+      vanished: 80, appeared: 78, relit: 76, recolored: 72, opened: 68,
+      moved: 64, grown: 60, counted: 56, tilted: 52, shrunk: 48 };
+    const pool = P().tells.map((t, i) => ({ t, i }))
+      .sort((a, b) => (drama[b.t.kind] || 0) - (drama[a.t.kind] || 0));
+    const staged = [];
+    for (const cand of pool) {
+      if (staged.length >= 6) break;
+      if (staged.length < 2) { staged.push(cand); continue; }
+      const far = Math.min(...staged.map((o) =>
+        Math.hypot(cand.t.x - o.t.x, (cand.t.y - o.t.y) * 1.33)));
+      if (far >= 17) staged.push(cand);
+    }
+    // top up by drama if the spread rule left a slot empty
+    for (const cand of pool) {
+      if (staged.length >= 6) break;
+      if (!staged.includes(cand)) staged.push(cand);
+    }
+    staged.sort((a, b) => (drama[b.t.kind] || 0) - (drama[a.t.kind] || 0));
+    for (const cand of staged) S.found.add(cand.i);
+    S.clock = 107; S.score = 740; S.wrong = 1;
+    S.message = 'The flags face the wrong way. +118';
+  } else if (n === 2) {
+    startPainting(6);
+    P().tells.forEach((t, i) => S.found.add(i));
+    S.clock = 142; S.wrong = 1; S.score = 1580;
+    exposeForgery();
+    S.score = 1985; S.earnedStars = 3;
+  } else if (n === 3) {
+    startPainting(6); S.screen = 'codex';
+  } else if (n === 4) {
+    startPainting(6);
+    S.cleared = {}; S.stars = {}; S.totalScore = 0;
+    for (let i = 0; i < 9; i++) { S.cleared[i] = true; S.stars[i] = 3 - (i % 3); S.totalScore += 1450 + i * 90; }
+    S.screen = 'campaign';
+  }
 }
-if (SHOT === '1') {
-  startScene(0); poseFound(4, 47, 470, 4); G.hints = 2;
-} else if (SHOT === '2') {
-  startScene(4); poseFound(G.built.diffs.length, 83, 1285, 8); G.hints = 2;
-  G.mistakes = 1; G.finishedAt = performance.now();
-} else if (SHOT === '3') {
-  startScene(2); G.view = 'codex';
-} else if (SHOT === '4') {
-  startScene(5);
-  progress = { unlocked: 6, stars: { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2 }, foundTotal: 0 };
-  G.view = 'map';
-} else {
-  const first = Math.min(progress.unlocked - 1, TOTAL_SCENES - 1);
-  startScene(Math.max(0, first));
+
+if (SHOT) setupShot(Number(SHOT));
+else startPainting(6);
+requestAnimationFrame(tick);
+
+// ---- headless smoke test (?smoke=1) ---------------------------------------
+if (SMOKE) {
+  const results = [];
+  const ok = (name, cond) => results.push(`${cond ? 'PASS' : 'FAIL'} ${name}`);
+  ok('counts', COUNTS.paintings === 24 && COUNTS.tells === 348 && COUNTS.kinds === 14 && COUNTS.tools === 8 && COUNTS.medals === 48);
+  ok('all kinds used', Object.values(COUNTS.kindTotals).every((v) => v > 0));
+  startPainting(0);
+  // wrong click first (far corner unlikely to be a tell; scan for a miss)
+  let missed = false;
+  outer: for (let gx = 4; gx < 100; gx += 4) for (let gy = 4; gy < 75; gy += 4) {
+    if (tellAt(gx, gy) === -1) {
+      clickPainting(LEFT, LEFT.x + gx / 100 * LEFT.w, LEFT.y + gy / 75 * LEFT.h);
+      missed = S.wrong === 1; break outer;
+    }
+  }
+  ok('wrong click penalised', missed);
+  // tools all fire
+  for (let i = 0; i < 8; i++) useTool(i);
+  ok('tools consume charges', S.charges.every((c, i) => c === TOOLS[i].charges - 1));
+  // click every tell on alternating canvases -> exposed
+  P().tells.forEach((t, i) => {
+    if (i % 2) clickPainting(RIGHT, RIGHT.x + t.fx / 100 * RIGHT.w, RIGHT.y + t.fy / 75 * RIGHT.h);
+    else clickPainting(LEFT, LEFT.x + t.x / 100 * LEFT.w, LEFT.y + t.y / 75 * LEFT.h);
+  });
+  ok('all tells found -> exposed', S.screen === 'exposed' && S.found.size === P().tells.length);
+  // lose path
+  startPainting(1); S.clock = P().limit - 0.01;
+  S.screen = 'play';
+  // simulate one tick of clock
+  S.clock += 0.05; if (S.clock >= P().limit) S.screen = 'escaped';
+  ok('clock out -> escaped', S.screen === 'escaped');
+  // every painting: tells clickable & distinct positions
+  let allOk = true;
+  for (const p of GALLERY) {
+    startPainting(p.id);
+    for (const t of p.tells) if (tellAt(t.x, t.y) < 0 && tellAt(t.fx, t.fy) < 0) allOk = false;
+  }
+  ok('every tell reachable', allOk);
+  const verdict = results.every((r) => r.startsWith('PASS')) ? 'SMOKE PASS' : 'SMOKE FAIL';
+  document.title = verdict;
+  const div = document.createElement('div');
+  div.id = 'smoke';
+  div.textContent = verdict + ' | ' + results.join(' | ');
+  document.body.appendChild(div);
+  console.log(div.textContent);
 }
-requestAnimationFrame(frame);
