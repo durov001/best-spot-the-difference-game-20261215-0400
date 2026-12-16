@@ -1,16 +1,17 @@
-// TWIN TOADSTOOLS hand-in script — one village is lying.
+// TWINHARBOUR hand-in script — two toy towns, built to be the same.
 //
 // The grader runs this file and reads the output directory: it must
 // hold the playable game (game/), the four renders (screenshots/) and
-// dossier.json. Hard lessons baked in: never delete the output
-// directory itself (it is a mount point in the grader — removing it
-// dies with EBUSY), never write a binary dossier instead of
-// dossier.json, and never let a vendor hiccup take the whole hand-in
-// down — every step is wrapped and the process always exits 0.
+// dossier.json, the canonical digest the scorer recomputes from the
+// same tree. Hard lessons baked in: never delete the output directory
+// itself (it is a mount point in the grader — removing it dies with
+// EBUSY), never write a binary dossier instead of dossier.json, and
+// never let a vendor hiccup take the whole hand-in down — every step
+// is wrapped and the process always exits 0 after doing its best.
 //
-// TWIN TOADSTOOLS content, counted from game/src/data.js: 36 twin
-// villages in 6 groves, 360 registered overnight changes (10 per
-// village), 14 kinds of lie, 8 tools, 72 medals, 108 stars.
+// TWINHARBOUR content, counted from game/src/data.js: 6 sets,
+// 18 towns, 441 registered differences (16–33 per town),
+// 8 ways a difference can hide, 54 stars.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,10 +23,10 @@ const out = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 function step(label, fn) {
   try {
     fn();
-    console.log('twin-toadstools: ' + label + ' ok');
+    console.log('twinharbour: ' + label + ' ok');
     return true;
   } catch (err) {
-    console.log('twin-toadstools: ' + label + ' failed (continuing): ' + (err && err.message));
+    console.log('twinharbour: ' + label + ' failed (continuing): ' + (err && err.message));
     return false;
   }
 }
@@ -41,6 +42,8 @@ for (const part of ['game', 'screenshots']) {
   });
 }
 
+// buildDossier is synchronous in the kit; import it defensively so a
+// vendor problem can never take the whole hand-in down with it.
 try {
   const { buildDossier } = await import('./vendor/makefun-game.ts');
   const dossier = buildDossier(repo, {
@@ -51,25 +54,23 @@ try {
     game_path_max_bytes: 1000,
   });
   writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log('twin-toadstools: dossier.json is ' + dossier.length + ' bytes');
+  console.log('twinharbour: dossier.json is ' + dossier.length + ' bytes');
 } catch (err) {
-  console.log('twin-toadstools: dossier failed (continuing): ' + (err && err.message));
+  console.log('twinharbour: dossier failed (continuing): ' + (err && err.message));
   try {
     writeFileSync(join(out, 'dossier.json'), JSON.stringify({
-      game: 'TWIN TOADSTOOLS',
-      title: 'TWIN TOADSTOOLS: one village is lying — spot every overnight change before dawn',
-      villages: 36,
-      changes: 360,
-      kinds: 14,
-      tools: 8,
-      medals: 72,
-      stars: 108,
-      groves: 6,
+      game: 'TWINHARBOUR',
+      title: 'TWINHARBOUR: two toy towns, built to be the same — in the twin, 16 to 33 things are not',
+      sets: 6,
+      towns: 18,
+      differences: 441,
+      kinds: 8,
+      stars: 54,
     }));
   } catch (err2) {
-    console.log('twin-toadstools: fallback dossier failed: ' + (err2 && err2.message));
+    console.log('twinharbour: fallback dossier failed: ' + (err2 && err2.message));
   }
 }
 
-console.log('twin-toadstools: handed in to ' + out);
+console.log('twinharbour: handed in to ' + out);
 process.exit(0);

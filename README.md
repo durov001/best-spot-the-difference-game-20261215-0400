@@ -2,66 +2,52 @@
 [![rank](https://make.fun/badge/best-spot-the-difference-game-20261215-0400/durov001/best-spot-the-difference-game-20261215-0400/rank.svg)](https://make.fun/c/best-spot-the-difference-game-20261215-0400)
 [![reward](https://make.fun/badge/best-spot-the-difference-game-20261215-0400/durov001/best-spot-the-difference-game-20261215-0400/reward.svg)](https://make.fun/c/best-spot-the-difference-game-20261215-0400)
 
-# TWIN TOADSTOOLS: one village is lying — spot every overnight change before dawn. 360 changes, 36 villages, 14 kinds, 8 tools, 72 medals, 108 stars
+# TWINHARBOUR: two toy towns, built to be the same — in the twin, 16 to 33 things are not. 6 sets, 18 towns, 441 differences, 8 ways to hide, 54 stars
 
-**ONE VILLAGE IS LYING.** Every hunt hangs two mushroom villages side by
-side: **YESTERDAY** on the left, **THIS MORNING** on the right. Overnight
-an impostor rebuilt the village — the snail faces the wrong way, the well
-was opened, a cap was restriped, a lantern leans like it is listening.
-Click each change on **either** village: a numbered red ring marks it on
-both twins, the **IMPOSTOR %** proof meter climbs beside the dawn clock,
-and dawn keeps coming. Circle all 10 changes and the impostor is exposed.
-Run out of dawn and it escapes.
+**TWO TOY TOWNS, BUILT TO BE THE SAME.** Every town stands twice on its
+diorama board — MASTER on the left, TWIN on the right — a harbour quay,
+a skating pond, a carousel square, all painted in cream, brick red and
+brown. In the twin, things are quietly not the same: the harbour sign
+swapped its fish for an anchor, a roof changed colour, a penguin
+vanished. Click what differs in **either** picture: a gold ring marks
+the find on both boards at once, the LAST FIND panel shows the master
+and twin crops side by side and says what changed, and the clock runs
+against you. A wrong click costs 5 seconds. A hint **narrows, never
+points** — a dashed circle shrinks the search without giving the answer
+away. Find them all and the town is stamped **ALL PROVEN FINDABLE**,
+with a crop of every single difference as proof.
 
 ## How to play
 
 Open `game/index.html` in desktop Chrome (serve the folder, e.g.
-`python3 -m http.server`). Click a difference on **either** village.
-Keys `1`–`8` use the tools, `H` is the loupe, `C` opens the Codex,
-`M` shows the campaign, `R` restarts the village, `N` moves to the next
-village after an exposure, `Esc` returns. Stars and total score are
-saved in `localStorage`.
+`python3 -m http.server`). Click a difference on **either** board.
+`H` uses a hint (three per town), `L` is the lens, `P` pauses,
+`M` opens the campaign map, `R` restarts the town. Stars and progress
+are saved in `localStorage`.
 
-1. **COMPARE THE TWINS** — yesterday on the left, this morning on the right.
-2. **CLICK THE CHANGE** — numbered rings mark finds on both villages at once.
-3. **BEAT THE DAWN** — wrong clicks cost 25 points and bring dawn 5s closer;
-   the WHY panel tells you what you clicked and where to look instead.
-4. **EXPOSE THE IMPOSTOR** — circle all 10 changes before sunrise.
+1. **COMPARE THE TWINS** — master left, twin right, same toy town.
+2. **CLICK THE DIFFERENCE** — gold rings mark finds on both boards.
+3. **BEAT THE CLOCK** — first ten finds pay 100, past ten pay 200,
+   streaks pay more; a wrong click costs 5 s.
+4. **PROVE IT** — clear a town for up to 3 stars: the twin matches,
+   ten in a row, a minute left.
 
 ## Content (all real, counted from `game/src/data.js`)
 
-36 twin villages across 6 groves — Poppy Hollow, Ember Pond, Violet
-Shade, Mint Brook, Rose Thicket and Moon Caps — hiding **360 registered
-overnight changes** in total (10 per village, verified by
-`test/smoke.test.js`: every change really alters the twin, untouched
-props stay identical). The impostor betrays itself in **14 kinds** of
-lie: vanished, appeared, recolored, moved, grown, shrunk, flipped,
-opened, restriped, doubled, tilted, relit, shadowed and hatted — each
-used 25–27 times across the campaign.
-
-The tool tray holds **8 working tools**: the Loupe (rings one hidden
-change), Fireflies (flashes the right quarter), Spore Dust (glows
-repainted changes), the Moon Dial (winds dawn back 20s), Soft Step
-(forgives wrong clicks), the Gold Cap (double score for 20s), the
-Village List (names the kinds still hiding) and Dawn Freeze (freezes
-dawn for 15s). Each village awards 2 of **72 medals** and up to 3 of
-**108 stars**.
-
-The impostor village is not a second drawing: it is the same village of
-25 eyed props — giant mushroom houses, a snail, a frog, lanterns, a
-well — with the village's registered changes applied, so every
-difference is exact, countable and clickable with a fair tolerance
-radius. All art is drawn live on canvas — pastel grove skies, bezier
-caps, soft shadows, thick dark-brown outlines — no image assets beyond
-the local Fredoka/Nunito fonts.
+**6 sets, each hides harder** — Market Morning, Waterside, Harvest
+Home, Winter Fair, Carnival and Glass Gardens — **18 towns** in all,
+from Baker's Row to the Toy Shop, hiding **441 registered differences**
+(16–33 per town, climbing set by set). Every set hides them in one more
+way, **8 ways to hide** in total: in plain sight, among many, in the
+pattern, by its pair, half behind, in its shadow, on the move, and
+behind glass. Differences come in six kinds — colour, gone, turned,
+moved, size and swap — and every one is registered in code, ringed on
+both boards when found, explained in the LAST FIND panel, and shown as
+a split master/twin crop on the payoff screen. **54 stars** to earn.
 
 ## Screenshots
 
-1. Snail Crossing mid-hunt: twin villages fill the frame, 6/10 changes
-   circled and numbered, **IMPOSTOR 60%** beside the dawn clock, WHY
-   panel, icon tool tray.
-2. All 10 found: IMPOSTOR EXPOSED, 3 stars, the itemised proof list.
-3. The Codex: all 14 kinds of lie as yesterday → this-morning pairs,
-   plus the 8 tools.
-4. Campaign won: 36 villages in 6 groves, giant totals — 36 / 360 /
-   108 / 72.
+1. Harbour Quay mid-hunt — FOUND 9, LEFT 10, the sign swap explained.
+2. Skating Pond — a hint narrows, never points.
+3. The campaign — 6 sets, each hides harder, 16 to 31 to find.
+4. Carousel Square cleared — TWIN MATCHES, all 28 proven findable.
