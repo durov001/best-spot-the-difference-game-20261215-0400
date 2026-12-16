@@ -2,19 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>TWIN TOADSTOOLS — one village is lying</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="preload" href="./assets/fonts/Fredoka-wght.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="./assets/fonts/Nunito-wght.ttf" as="font" type="font/ttf" crossorigin>
+<title>TWINHARBOUR — two toy towns, built to be the same</title>
 <style>
-  @font-face{font-family:'Fredoka';src:url('assets/fonts/Fredoka-wght.ttf') format('truetype');font-weight:300 700;font-display:block}
-  @font-face{font-family:'Nunito';src:url('assets/fonts/Nunito-wght.ttf') format('truetype');font-weight:200 1000;font-display:block}
-  html,body{margin:0;padding:0;background:#2e1c0e;height:100%}
-  body{display:flex;align-items:center;justify-content:center}
-  canvas{width:min(100vw,160vh);height:auto;display:block;cursor:pointer}
+  /* font-display: block (not swap): all type is canvas-drawn, so a
+     swap fallback frame is a wrong frame that can be screenshotted
+     before the real face arrives (the v8 thin-sans regression).
+     main.js additionally awaits document.fonts.load() for every
+     weight used before the first draw. */
+  @font-face {
+    font-family: "Fredoka";
+    src: url("./assets/fonts/Fredoka-wght.ttf") format("truetype");
+    font-weight: 300 700;
+    font-display: block;
+  }
+  @font-face {
+    font-family: "Nunito";
+    src: url("./assets/fonts/Nunito-wght.ttf") format("truetype");
+    font-weight: 200 1000;
+    font-display: block;
+  }
+  html, body { margin: 0; padding: 0; background: #f7e8d2; height: 100%; overflow: hidden; }
+  #wrap { display: flex; align-items: center; justify-content: center; height: 100%; }
+  canvas { display: block; width: min(100vw, 160vh); height: auto; cursor: pointer; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="800"></canvas>
-<script src="src/data.js"></script>
-<script src="src/art.js"></script>
-<script src="src/main.js"></script>
+<div id="wrap"><canvas id="game" width="2560" height="1600"></canvas></div>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
